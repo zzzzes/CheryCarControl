@@ -509,7 +509,12 @@ struct BLEKeyDiagnosticView: View {
                 }
             }
         }
-        .onAppear { scanner.prepare() }
+        .onAppear {
+            scanner.prepare()
+            if service.features(for: car) == .null {
+                Task { await service.loadCapabilities(for: car) }
+            }
+        }
         .onDisappear { scanner.stopScan() }
     }
 

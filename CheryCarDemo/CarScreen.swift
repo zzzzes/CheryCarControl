@@ -1453,6 +1453,9 @@ struct ProfileTabView: View {
     @State private var showRecords = false
     @State private var showWidgetPreview = false
     @State private var showSplashPreview = false
+    #if INTERNAL_TOOLS
+    @State private var showBLEKeyDiagnostic = false
+    #endif
     @AppStorage(Haptics.preference) private var haptics = true
     @AppStorage("hideCarLocation") private var hideLocation = false
     @State private var confirmingLogout = false
@@ -1549,6 +1552,22 @@ struct ProfileTabView: View {
                         menuRow(icon: "arrow.clockwise", title: "刷新车况数据", detail: "立即同步")
                     }
                     .buttonStyle(.plain)
+
+                    #if INTERNAL_TOOLS
+                    Divider().padding(.leading, 46)
+
+                    Button {
+                        Haptics.tap()
+                        showBLEKeyDiagnostic = true
+                    } label: {
+                        menuRow(
+                            icon: "dot.radiowaves.left.and.right",
+                            title: "蓝牙钥匙探测（临时测试）",
+                            detail: "只读扫描"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    #endif
                 }
                 .card(padding: 6, radius: 18)
 
@@ -1644,6 +1663,13 @@ struct ProfileTabView: View {
                     }
             }
         }
+        #if INTERNAL_TOOLS
+        .sheet(isPresented: $showBLEKeyDiagnostic) {
+            NavigationStack {
+                BLEKeyDiagnosticView(car: activeCar)
+            }
+        }
+        #endif
         .fullScreenCover(isPresented: $showSplashPreview) {
             CherySplashView(style: selectedSplashStyle, allowHoldFlag: false) {
                 showSplashPreview = false
