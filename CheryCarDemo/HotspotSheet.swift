@@ -177,6 +177,11 @@ private struct ClimatePanel: View {
 
     private var isSTSP: Bool { car.platform == "2" }
     private var acOn: Bool? { service.snapshot(for: car)?.acOn }
+    private var effectiveAirType: String {
+        let raw = car.raw["airType"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let n = Int(raw) { return String(n) }
+        return "0"
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -317,7 +322,7 @@ private struct ClimatePanel: View {
                         await send(
                             action: "air",
                             label: "关闭空调",
-                            params: ["airType": .string("0"), "airControlType": .string("0")]
+                            params: ["airType": .string(effectiveAirType), "airControlType": .string("0")]
                         )
                     }
                 } label: {
@@ -393,7 +398,7 @@ private struct ClimatePanel: View {
 
     private func startClimate(temp: Int, defrost: Bool, backDefrost: Bool = false, label: String) async {
         var params: [String: JSON] = [
-            "airType": .string("0"),
+            "airType": .string(effectiveAirType),
             "airControlType": .string("1"),
             "temperature": .string(String(temp)),
         ]
@@ -583,8 +588,9 @@ private struct EnginePanel: View {
     @Binding var outcome: CommandOutcome?
     @EnvironmentObject private var service: CarService
 
-    @State private var minutes = 10
+    @State private var minutes = 15
     private var isSTSP: Bool { car.platform == "2" }
+    private var isDTSP: Bool { car.platform == "1" }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -595,7 +601,7 @@ private struct EnginePanel: View {
                 detail: isSTSP ? "请在通风处启动，运行时长由车辆决定。" : "请确认车辆停在通风处。"
             )
 
-            if !isSTSP {
+            if !isSTSP && !isDTSP {
                 HStack {
                     Label("启动时长", systemImage: "timer")
                         .font(.system(size: 14, weight: .medium))

@@ -127,6 +127,58 @@ enum WidgetBridge {
     static func reload() { WidgetCenter.shared.reloadTimelines(ofKind: SnapshotStore.widgetKind) }
 }
 
+/// 透明转发 HTTP 请求，仅在内存中保留最近一次非成功响应的业务码与服务端原话（绝不记录 Token/VIN 或落盘），
+/// 用于把云端返回的中文拒绝原因准确展示给车主。
+private final class ServerMessageTransport: HTTPTransport, @unchecked Sendable {
+    private let base = URLSessionTransport()
+    private let lock = NSLock()
+    private var lastCode = ""
+    private var lastMessage = ""
+
+    func clear() {
+        lock.lock()
+        lastCode = ""
+        lastMessage = ""
+        lock.unlock()
+    }
+
+    func serverMessage(for code: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !lastMessage.isEmpty, lastCode == code else { return nil }
+        return lastMessage
+    }
+
+    func request(
+        method: String,
+        url: URL,
+        headers: [String: String],
+        body: String?,
+        timeout: TimeInterval
+    ) async throws -> HTTPResponse {
+        let response = try await base.request(method: method, url: url, headers: headers, body: body, timeout: timeout)
+        if let parsed = try? JSON.parse(response.body), parsed.object != nil {
+            let code = [parsed["resultCode"].text, parsed["status"].text, parsed["code"].text]
+                .first { !$0.isEmpty } ?? ""
+            let msg = [
+                parsed["resultMessage"].text,
+                parsed["message"].text,
+                parsed["msg"].text,
+                parsed["resultMsg"].text,
+            ]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+            if !code.isEmpty, !["200", "0", "000000", "A00079"].contains(code), !msg.isEmpty {
+                lock.lock()
+                lastCode = code
+                lastMessage = msg
+                lock.unlock()
+            }
+        }
+        return response
+    }
+}
+
 @MainActor
 final class CarService: ObservableObject {
     enum Phase: Equatable { case starting, loggedOut, loggedIn }
@@ -164,6 +216,7 @@ final class CarService: ObservableObject {
 
     /// 唯一 CheryClient 实例，所有真实网络调用串行化。
     let client: CheryClient
+    private let transport = ServerMessageTransport()
     private let sessionAccount = "session"
 
     static let backgroundTaskID = "com.example.CheryCarDemo.refresh"
@@ -187,7 +240,7 @@ final class CarService: ObservableObject {
     init() {
         do {
             // beforeSubmit 在控制请求离开进程前调用，写盘失败会阻止发送。
-            client = try CheryClient(config: try Config.bundled()) { ticket in
+            client = try CheryClient(config: try Config.bundled(), transport: transport) { ticket in
                 try TicketStore.shared.save(ticket)
             }
         } catch {
@@ -344,7 +397,7 @@ final class CarService: ObservableObject {
             hasControlCredential = !trimmed.isEmpty
             notice = .info(trimmed.isEmpty ? "已清空内存态车控密码" : "已设置内存态车控密码（不落盘）")
         } catch {
-            notice = .error(Self.errorText(error))
+            notice = .error(errorText(error))
         }
     }
 
@@ -651,18 +704,24 @@ final class CarService: ObservableObject {
         defer { busyAction = nil }
         var data = TripRecordData()
         do { data.settings = try await client.tripRecordState(vin: car.vin) }
-        catch { data.settingsError = Self.errorText(error) }
+        catch { data.settingsError = errorText(error) }
         do { data.summary = try await client.lastTrip(vin: car.vin) }
-        catch { data.summaryError = Self.errorText(error) }
+        catch { data.summaryError = errorText(error) }
         do { data.detail = try await client.lastTripDetail(vin: car.vin) }
-        catch { data.detailError = Self.errorText(error) }
+        catch { data.detailError = errorText(error) }
         tripRecords[car.vin] = data
     }
 
-    private static func errorText(_ error: Error) -> String {
+    private func errorText(_ error: Error) -> String {
         if let stsp = error as? STSPError {
             let detail = stsp.serverMessage.isEmpty ? stsp.extMessage : stsp.serverMessage
-            return detail.isEmpty ? "STSP 服务拒绝（\(stsp.code)）" : "STSP 服务拒绝（\(stsp.code)）：\(detail)"
+            return detail.isEmpty ? "服务拒绝（\(stsp.code)）" : "\(detail)（\(stsp.code)）"
+        }
+        if error is DTSPWakeupError {
+            return "车辆未能唤醒（616），请稍后重试或确认车辆信号"
+        }
+        if let param = error as? DTSPParameterError {
+            return param.message.isEmpty ? "参数不被车辆接受（401）" : "\(param.message)（401）"
         }
         if let chery = error as? CheryError { return message(for: chery) }
         return error.localizedDescription
@@ -791,6 +850,7 @@ final class CarService: ObservableObject {
             return CommandOutcome(succeeded: false, message: msg)
         }
         busyAction = label
+        transport.clear()
         var outcome = CommandOutcome(succeeded: false, message: "已提交")
         let platformInt = Int(car.platform) ?? 0
         do {
@@ -809,7 +869,7 @@ final class CarService: ObservableObject {
         } catch let error as STSPError {
             TicketStore.shared.removePlaceholders(platform: platformInt, vin: car.vin)
             pending.removeAll { $0.seq.isEmpty && $0.platform == platformInt && $0.vin == car.vin }
-            let msg = Self.errorText(error)
+            let msg = errorText(error)
             notice = .error(msg)
             outcome = CommandOutcome(succeeded: false, message: msg)
             Haptics.failure()
@@ -822,12 +882,12 @@ final class CarService: ObservableObject {
                 pending.removeAll { $0.seq.isEmpty && $0.platform == platformInt && $0.vin == car.vin }
             }
             handle(error)
-            outcome = CommandOutcome(succeeded: false, message: Self.message(for: error))
+            outcome = CommandOutcome(succeeded: false, message: message(for: error))
             Haptics.failure()
         } catch {
             TicketStore.shared.removePlaceholders(platform: platformInt, vin: car.vin)
             pending.removeAll { $0.seq.isEmpty && $0.platform == platformInt && $0.vin == car.vin }
-            let msg = Self.errorText(error)
+            let msg = errorText(error)
             notice = .error(msg)
             outcome = CommandOutcome(succeeded: false, message: msg)
             Haptics.failure()
@@ -957,8 +1017,20 @@ final class CarService: ObservableObject {
             upsert(ticket)
             notice = .warn("等待回执超时，已保留票据，请稍后查询。")
         default:
-            notice = .error(Self.message(for: error))
+            notice = .error(message(for: error))
         }
+    }
+
+    func message(for error: CheryError) -> String {
+        if case .business(let code) = error {
+            if let serverMsg = transport.serverMessage(for: code) {
+                return "\(serverMsg)（\(code)）"
+            }
+            if code == "601" || code == "999" {
+                return "登录凭证已失效（\(code)），请退出后重新登录"
+            }
+        }
+        return Self.message(for: error)
     }
 
     static func message(for error: CheryError) -> String {
@@ -982,13 +1054,14 @@ final class CarService: ObservableObject {
     private func perform(_ label: String, _ body: @escaping () async throws -> Void) async -> Bool {
         guard busyAction == nil else { notice = .warn("上一个操作还没结束"); return false }
         busyAction = label
+        transport.clear()
         defer { busyAction = nil }
         do {
             try await body()
             return true
         }
         catch let error as STSPError {
-            notice = .error(Self.errorText(error))
+            notice = .error(errorText(error))
             return false
         }
         catch let error as CheryError {
@@ -996,7 +1069,7 @@ final class CarService: ObservableObject {
             return false
         }
         catch {
-            notice = .error(Self.errorText(error))
+            notice = .error(errorText(error))
             return false
         }
     }
