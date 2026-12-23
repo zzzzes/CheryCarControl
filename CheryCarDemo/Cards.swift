@@ -359,24 +359,55 @@ struct WidgetPreviewView: View {
             ?? .placeholder
     }
 
+    private var selectedCar: Car? {
+        service.cars.first(where: { $0.snapshotID == activeSnapshot.id }) ?? service.cars.first
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("长按桌面 → 添加「CheryCarDemo」小组件。iOS 17+ 长按小组件点击「编辑小组件」可自由切换绑定的车辆。")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(service.demo
+                             ? "演示数据不会同步到桌面小组件"
+                             : (service.widgetSyncFailed ? "小组件同步失败，请重试" : "已自动同步到桌面小组件"))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(service.widgetSyncFailed ? Theme.tint(.warn) : .primary)
+                        Text("长按桌面添加「车辆状态」小组件")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if !service.demo, let car = selectedCar {
+                        Button {
+                            Haptics.tap()
+                            Task { await service.syncWidget(for: car) }
+                        } label: {
+                            if service.busyAction == "刷新车况" {
+                                ProgressView().scaleEffect(0.75)
+                            } else {
+                                Text("立即同步")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                        }
+                        .buttonStyle(GhostButtonStyle())
+                        .frame(width: 88)
+                        .disabled(service.busyAction != nil)
+                    }
+                }
+                .card(padding: 14, radius: 16)
 
                 if availableSnapshots.count > 1 {
                     Picker("预览车辆", selection: $selectedID) {
                         ForEach(availableSnapshots) { item in
-                            Text("\(item.name) (\(item.id))").tag(item.id)
+                            Text(item.name).tag(item.id)
                         }
                     }
                     .pickerStyle(.segmented)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("小号 · 170×170").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("小号").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                     WidgetSmallView(snapshot: activeSnapshot)
                         .padding(14)
                         .frame(width: 170, height: 170)
@@ -386,20 +417,10 @@ struct WidgetPreviewView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("中号 · 338×170").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("中号").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                     WidgetMediumView(snapshot: activeSnapshot)
                         .padding(14)
                         .frame(width: 338, height: 170)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Theme.cardStroke))
-                        .shadow(color: Theme.cardShadow, radius: 14, y: 6)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("未同步空态").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                    WidgetEmptyView()
-                        .padding(14)
-                        .frame(width: 170, height: 170)
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Theme.cardStroke))
                         .shadow(color: Theme.cardShadow, radius: 14, y: 6)
@@ -408,7 +429,7 @@ struct WidgetPreviewView: View {
             .padding(16)
         }
         .background(Theme.background.ignoresSafeArea())
-        .navigationTitle("小组件预览")
+        .navigationTitle("桌面小组件")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if selectedID.isEmpty, let first = availableSnapshots.first {

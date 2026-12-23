@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#f7f7f5">
   <title>艾瑞泽 8 · 3D 看车</title>
   <style>
@@ -359,6 +359,9 @@
       box-shadow: 0 0 0 3px rgba(255, 91, 87, .34), 0 0 10px rgba(255, 91, 87, .85);
     }
 
+    .tyre-card.side-left .meta { flex-direction: row-reverse; }
+    .tyre-card.side-right .meta { flex-direction: row; }
+
     .tyre-card .meta {
       display: flex;
       align-items: center;
@@ -535,6 +538,7 @@
       alt="2024 款艾瑞泽 8 1.6T 智版 3D 车模，钻石银车漆、黑色内饰"
       camera-controls
       disable-pan
+      disable-zoom
       touch-action="none"
       interaction-prompt="none"
       environment-image="neutral"
@@ -550,7 +554,7 @@
       max-field-of-view="46deg"
       auto-rotate-delay="1500"
       rotation-per-second="5deg"
-      interpolation-decay="140"
+      interpolation-decay="75"
       loading="eager"
       reveal="auto">
       <div class="tyre-anchor" slot="hotspot-fl" data-position="0.0091m 0.0034m 0.01455m" data-normal="1 0 0"></div>
@@ -670,9 +674,33 @@
       let pendingDriveIn = false;
       let driveInRaf = 0;
       let layoutRaf = 0;
-      const activePointers = new Set();
-      let userPinched = false;
-      let adjustingOrbit = false;
+      let stageW = 0;
+      let stageH = 0;
+      const HERO_RADIUS = 0.094;
+      const TYRE_RADIUS = 0.156;
+
+      function updateStageMetrics() {
+        const rect = car.getBoundingClientRect();
+        if (rect.width > 40 && rect.height > 40) {
+          stageW = rect.width;
+          stageH = rect.height;
+        }
+      }
+
+      function setOrbitBounds(mode) {
+        if (!stageMode) return;
+        if (mode === 'glide') {
+          car.setAttribute('min-camera-orbit', 'auto 8deg 0.088m');
+          car.setAttribute('max-camera-orbit', 'auto 95deg 0.175m');
+        } else if (mode === 'tyre') {
+          car.setAttribute('min-camera-orbit', `auto 12deg ${TYRE_RADIUS}m`);
+          car.setAttribute('max-camera-orbit', `auto 62deg ${TYRE_RADIUS}m`);
+        } else {
+          // 正常 3D 查看：锁定固定视距与无截断俯仰区间，完全交给原生 SmoothControls 丝滑旋转，不在拖拽中改写相机。
+          car.setAttribute('min-camera-orbit', `auto 52deg ${HERO_RADIUS}m`);
+          car.setAttribute('max-camera-orbit', `auto 92deg ${HERO_RADIUS}m`);
+        }
+      }
 
       function escapeHtml(text) {
         return String(text ?? '').replace(/[&<>"']/g, (ch) => ({
@@ -684,23 +712,30 @@
         if (!tyreCards) return;
         tyreCards.replaceChildren();
         currentTyres.forEach((item, idx) => {
-          // 顺序固定为 [0: 左前, 1: 右前, 2: 左后, 3: 右后]
+          // 顺序固定为 [0: 左前, 1: 右前, 2: 左后, 3: 右后]；左右排版随 3D 实时投影动态翻转
           const isLeft = idx === 0 || idx === 2;
           const card = document.createElement('div');
           card.className = 'tyre-card ' + (isLeft ? 'side-left' : 'side-right') + (item.warning ? ' warn' : '');
           card.dataset.idx = String(idx);
+          card._side = isLeft ? 'left' : 'right';
           const tempHtml = item.temp ? `<span>${escapeHtml(item.temp)}</span>` : '';
           const warnTag = item.warning ? `<span class="warn-tag">${escapeHtml(item.warnText || '异常')}</span>` : '';
           const unitHtml = item.unit ? `<span class="unit">${escapeHtml(item.unit)}</span>` : '';
           card.innerHTML =
             `<div class="body">` +
-              `<div class="meta">${isLeft ? `${warnTag}${tempHtml}<span>${escapeHtml(item.label || '')}</span>` : `<span>${escapeHtml(item.label || '')}</span>${tempHtml}${warnTag}`}</div>` +
+              `<div class="meta"><span>${escapeHtml(item.label || '')}</span>${tempHtml}${warnTag}</div>` +
               `<div class="val">${escapeHtml(item.pressure || '—')}${unitHtml}</div>` +
             `</div>` +
             `<span class="tick" aria-hidden="true"></span>` +
             `<span class="hub-dot" aria-hidden="true"></span>`;
           tyreCards.appendChild(card);
         });
+        // 缓存卡片尺寸，拖拽旋转 360° 期间不再读取 offsetWidth/offsetHeight 触发重排
+        const cards = tyreCards.querySelectorAll('.tyre-card');
+        for (const card of cards) {
+          card._w = card.offsetWidth || 106;
+          card._h = card.offsetHeight || 42;
+        }
       }
 
       function setTyres(list, visible) {
@@ -743,13 +778,14 @@
 
       function layoutTyreBadges() {
         if (!stageMode || !showTyreBadges || arrivalAnimating || !tyreOverlay || !tyreCards) return;
-        const rect = car.getBoundingClientRect();
-        const w = rect.width;
-        const h = rect.height;
+        if (stageW < 60 || stageH < 60) updateStageMetrics();
+        const w = stageW;
+        const h = stageH;
         if (w < 60 || h < 60) return;
 
-        // 对称俯视布局：左前/左后紧贴车身左侧，右前/右后紧贴车身右侧，与真实车轮纵坐标严格对齐
         const cards = tyreCards.querySelectorAll('.tyre-card');
+        if (!cards.length) return;
+
         const fallbackPts = [
           { x: w * 0.39, y: h * 0.29 }, // FL 左前
           { x: w * 0.61, y: h * 0.29 }, // FR 右前
@@ -757,20 +793,20 @@
           { x: w * 0.61, y: h * 0.72 }, // RR 右后
         ];
 
-        const gapToWheel = 8;
-        const minEdge = 10;
-        const topSafe = 12;
-        const bottomLeftSafe = h - 14;
+        const minEdge = 8;
+        const topSafe = 10;
+        const bottomLeftSafe = h - 12;
         const bottomRightSafe = h - 42; // 留出右下角「返回 3D」胶囊空间
+        const wheelGap = 6;
+        const minCardGap = 8;
 
-        for (let i = 0; i < currentTyres.length; i++) {
+        // 1. 读取四个车轮在当前 3D 视角下的真实屏幕坐标
+        const items = [];
+        let sumX = 0;
+        for (let i = 0; i < currentTyres.length && i < cards.length; i++) {
           const card = cards[i];
-          if (!card) continue;
-          const isLeft = i === 0 || i === 2;
-          const isFront = i === 0 || i === 1;
           let px = fallbackPts[i].x;
           let py = fallbackPts[i].y;
-
           if (typeof car.queryHotspot === 'function') {
             const hs = car.queryHotspot(HOTSPOT_SLOTS[i]);
             if (hs && hs.canvasPosition && Number.isFinite(hs.canvasPosition.x) && Number.isFinite(hs.canvasPosition.y)) {
@@ -778,80 +814,84 @@
               py = hs.canvasPosition.y;
             }
           }
+          sumX += px;
+          items.push({
+            idx: i,
+            card,
+            px,
+            py,
+            cw: card._w || 106,
+            ch: card._h || 42,
+          });
+        }
+        if (!items.length) return;
 
-          const cw = card.offsetWidth || 112;
-          const ch = card.offsetHeight || 44;
+        // 2. 按当前屏幕 X 坐标动态分配左右两侧（最左 2 轮居左、最右 2 轮居右），
+        //    旋转 180° 或任意角度时标签始终紧跟各自真实车轮并自动翻转指向，绝不错位。
+        const centerX = sumX / items.length;
+        const byX = items.slice().sort((a, b) => a.px - b.px || a.py - b.py);
+        const splitAt = Math.ceil(byX.length / 2);
+        const leftGroup = byX.slice(0, splitAt).sort((a, b) => a.py - b.py);
+        const rightGroup = byX.slice(splitAt).sort((a, b) => a.py - b.py);
 
-          // 水平紧贴车轮外侧，并确保绝不压到车体中线或超出屏幕左右边距
-          let cx;
-          if (isLeft) {
-            const wheelEdge = Math.min(px - gapToWheel, w * 0.375);
-            cx = Math.max(minEdge, wheelEdge - cw);
-          } else {
-            const wheelEdge = Math.max(px + gapToWheel, w * 0.625);
-            cx = Math.min(w - minEdge - cw, wheelEdge);
+        const placeSide = (group, isLeft) => {
+          const side = isLeft ? 'left' : 'right';
+          const maxBottom = isLeft ? bottomLeftSafe : bottomRightSafe;
+
+          // 先按真实车轮纵坐标就位
+          for (const it of group) {
+            it.cy = Math.max(topSafe, Math.min(maxBottom - it.ch, it.py - it.ch * 0.5));
           }
 
-          // 纵坐标跟随车轮并限制上下分区避免前后卡碰撞
-          let cy = py - ch * 0.5;
-          if (isFront) {
-            cy = Math.max(topSafe, Math.min(h * 0.44 - ch, cy));
-          } else {
-            const maxBottom = isLeft ? (bottomLeftSafe - ch) : (bottomRightSafe - ch);
-            cy = Math.max(h * 0.54, Math.min(maxBottom, cy));
+          // 同侧两张卡片防重叠分离（保持上下顺序与真实车轮一致）
+          if (group.length === 2) {
+            const top = group[0];
+            const bot = group[1];
+            const overlap = (top.cy + top.ch + minCardGap) - bot.cy;
+            if (overlap > 0) {
+              const half = overlap * 0.5;
+              top.cy -= half;
+              bot.cy += half;
+              if (top.cy < topSafe) {
+                bot.cy += (topSafe - top.cy);
+                top.cy = topSafe;
+              }
+              if (bot.cy + bot.ch > maxBottom) {
+                const shift = (bot.cy + bot.ch) - maxBottom;
+                bot.cy -= shift;
+                top.cy = Math.max(topSafe, top.cy - shift);
+              }
+            }
           }
 
-          card.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0)`;
-          card.style.opacity = '1';
-        }
-      }
+          for (const it of group) {
+            if (it.card._side !== side) {
+              it.card._side = side;
+              it.card.classList.toggle('side-left', isLeft);
+              it.card.classList.toggle('side-right', !isLeft);
+            }
+            let cx;
+            if (isLeft) {
+              const maxRight = Math.min(it.px - wheelGap, centerX - 10);
+              cx = Math.max(minEdge, maxRight - it.cw);
+            } else {
+              const minLeft = Math.max(it.px + wheelGap, centerX + 10);
+              cx = Math.min(w - minEdge - it.cw, minLeft);
+            }
+            it.card.style.transform = `translate3d(${cx.toFixed(1)}px, ${it.cy.toFixed(1)}px, 0)`;
+            it.card.style.opacity = '1';
+          }
+        };
 
-      // 计算当前姿态下保证 3D 车模上下左右均不被展台边缘截断的最小安全视距
-      function safeExteriorRadius(thetaRad, phiRad) {
-        const rect = car.getBoundingClientRect();
-        const aspect = (rect.width > 40 && rect.height > 40) ? (rect.width / rect.height) : 1.42;
-        const tanHalfFov = Math.tan(12 * Math.PI / 180); // field-of-view = 24deg
-        const sinP = Math.sin(phiRad);
-        const cosP = Math.abs(Math.cos(phiRad));
-        const cosT = Math.abs(Math.cos(thetaRad));
-        const sinT = Math.abs(Math.sin(thetaRad));
-
-        // 车辆尺寸：长 0.04753m，宽 0.02099m，高 0.01495m
-        const projH = 0.01495 * sinP + (0.04753 * cosT + 0.02099 * sinT) * cosP;
-        const projW = 0.04753 * sinT + 0.02099 * cosT;
-        const needH = projH / (2 * 0.78 * tanHalfFov);
-        const needW = projW / (2 * 0.84 * tanHalfFov * aspect);
-        return Math.min(0.175, Math.max(0.089, needH, needW));
-      }
-
-      function enforceFramingOnOrbit() {
-        if (!stageMode || !loaded || arrivalAnimating || cameraGlideRaf || adjustingOrbit || userPinched) return;
-        if (activePointers.size >= 2 || typeof car.getCameraOrbit !== 'function') return;
-        const orbit = car.getCameraOrbit();
-        if (!orbit || !Number.isFinite(orbit.radius)) return;
-        // 用户已经双指拉近进座舱看内饰时不干预
-        if (orbit.radius < 0.072) return;
-
-        const safeR = safeExteriorRadius(orbit.theta, orbit.phi);
-        const diff = safeR - orbit.radius;
-        // 抬头俯视时自动顺滑拉远防上下截断；回落到 3/4 视角时顺滑回到大气近机位
-        if (diff > 0.0025 || (!showTyreBadges && diff < -0.004 && orbit.radius > 0.091)) {
-          const nextR = orbit.radius + diff * (diff > 0 ? 0.42 : 0.24);
-          const thetaDeg = orbit.theta * 180 / Math.PI;
-          const phiDeg = orbit.phi * 180 / Math.PI;
-          adjustingOrbit = true;
-          car.cameraOrbit = `${thetaDeg.toFixed(2)}deg ${phiDeg.toFixed(2)}deg ${nextR.toFixed(4)}m`;
-          if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
-          adjustingOrbit = false;
-        }
+        placeSide(leftGroup, true);
+        placeSide(rightGroup, false);
       }
 
       car.addEventListener('camera-change', () => {
-        enforceFramingOnOrbit();
         scheduleTyreLayout();
       });
       window.addEventListener('resize', () => {
-        enforceFramingOnOrbit();
+        updateStageMetrics();
         scheduleTyreLayout();
       });
 
@@ -873,7 +913,7 @@
         } catch (_) {}
       };
 
-      const initialOrbit = params.get('orbit') || (stageMode ? '35deg 79deg 0.089m' : '32deg 78deg auto');
+      const initialOrbit = params.get('orbit') || (stageMode ? `35deg 79deg ${HERO_RADIUS}m` : '32deg 78deg auto');
       const initialFov = stageMode ? '24deg' : '30deg';
       const HERO_TARGET_Y = 0.0074;
       const HERO_TARGET_Z = 0.00015;
@@ -890,6 +930,7 @@
 
       function stageOffscreenForArrival() {
         arrivalAnimating = true;
+        setOrbitBounds('glide');
         if (tyreOverlay) tyreOverlay.classList.add('hidden');
         car.style.opacity = '0';
         car.cameraTarget = `0m ${HERO_TARGET_Y}m 0.048m`;
@@ -908,10 +949,13 @@
         setTaillightBoost(1.0);
         if (arrivalGlow) arrivalGlow.classList.remove('active');
         if (snapToHero) {
+          setOrbitBounds('hero');
           car.cameraTarget = 'auto auto auto';
           car.cameraOrbit = initialOrbit;
           car.fieldOfView = initialFov;
           if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+        } else {
+          setOrbitBounds(showTyreBadges ? 'tyre' : 'hero');
         }
         scheduleTyreLayout();
       }
@@ -940,6 +984,7 @@
         }
 
         arrivalAnimating = true;
+        setOrbitBounds('glide');
         if (tyreOverlay) tyreOverlay.classList.add('hidden');
         if (arrivalGlow) arrivalGlow.classList.add('active');
 
@@ -950,7 +995,7 @@
         const startPhi = 78;
         const endPhi = 79;
         const startRadius = 0.104;
-        const endRadius = 0.089;
+        const endRadius = HERO_RADIUS;
         const t0 = performance.now();
 
         const step = (now) => {
@@ -991,6 +1036,7 @@
             arrivalAnimating = false;
             car.style.opacity = '1';
             setTaillightBoost(1.0);
+            setOrbitBounds('hero');
             car.cameraTarget = 'auto auto auto';
             car.cameraOrbit = initialOrbit;
             car.fieldOfView = initialFov;
@@ -1005,6 +1051,7 @@
       window.playDriveIn = playDriveIn;
       window.showParkedHero = () => cancelDriveIn(true);
       window.refreshStageLayout = () => {
+        updateStageMetrics();
         if (!arrivalAnimating) {
           car.style.opacity = '1';
           scheduleTyreLayout();
@@ -1012,18 +1059,21 @@
       };
 
       // 丝滑相机滑轨插值（进入/退出俯视胎压模式，自动取最短旋转角）
-      function glideCamera({ toTheta, toPhi, toRadius, toTargetZ, duration = 640, revealTyresAt = null }) {
+      function glideCamera({ toTheta, toPhi, toRadius, toTargetZ, targetMode = 'hero', duration = 640, revealTyresAt = null }) {
         if (cameraGlideRaf) {
           cancelAnimationFrame(cameraGlideRaf);
           cameraGlideRaf = 0;
         }
+        setOrbitBounds('glide');
         const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (reduceMotion || typeof car.getCameraOrbit !== 'function') {
           car.cameraTarget = `0m ${HERO_TARGET_Y}m ${toTargetZ}m`;
           car.cameraOrbit = `${toTheta}deg ${toPhi}deg ${toRadius}m`;
           car.fieldOfView = initialFov;
           if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+          setOrbitBounds(targetMode);
           if (revealTyresAt !== null && showTyreBadges && tyreOverlay) {
+            updateStageMetrics();
             tyreOverlay.classList.remove('hidden');
             layoutTyreBadges();
           }
@@ -1074,8 +1124,10 @@
             car.cameraOrbit = `${toTheta}deg ${toPhi}deg ${toRadius}m`;
             car.fieldOfView = initialFov;
             if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+            setOrbitBounds(targetMode);
             if (revealTyresAt !== null && showTyreBadges && tyreOverlay) {
               // 镜头停稳后先就位再纯淡入，零跳动零抖动
+              updateStageMetrics();
               layoutTyreBadges();
               requestAnimationFrame(() => {
                 if (showTyreBadges && !cameraGlideRaf && tyreOverlay) {
@@ -1088,54 +1140,58 @@
         cameraGlideRaf = requestAnimationFrame(step);
       }
 
-      // 俯视胎压视角：车头正朝上(+Z)、左轮在左(+X)、右轮在右(-X)，四轮对称排开且上下留白绝不截断
+      // 俯视胎压视角：车头正朝上(+Z)、左轮在左(+X)、右轮在右(-X)，四轮对称排开且旋转时卡片实时跟随车轮
       function glideToOverheadTyres() {
-        userPinched = false;
         glideCamera({
           toTheta: 180,
           toPhi: 12,
-          toRadius: 0.156,
+          toRadius: TYRE_RADIUS,
           toTargetZ: -0.001,
-          duration: 560,
+          targetMode: 'tyre',
+          duration: 540,
           revealTyresAt: 1.0
         });
       }
 
       // 退出俯视回到低机位 3/4 外观主角视角
       function glideToHeroExterior() {
-        userPinched = false;
         glideCamera({
           toTheta: 35,
           toPhi: 79,
-          toRadius: 0.089,
+          toRadius: HERO_RADIUS,
           toTargetZ: HERO_TARGET_Z,
-          duration: 520,
+          targetMode: 'hero',
+          duration: 500,
           revealTyresAt: null
         });
       }
 
-      // 追踪单指旋转 vs 双指缩放：双指放进座舱看内饰时放开距离保护，单指俯仰自动防截断
-      car.addEventListener('pointerdown', (e) => {
-        activePointers.add(e.pointerId);
-        if (activePointers.size >= 2) userPinched = true;
+      // 仅允许旋转查看，禁止双指缩放与滚轮缩放，保持车模正常展示尺寸
+      car.addEventListener('pointerdown', () => {
         if (arrivalAnimating) cancelDriveIn(false);
         if (cameraGlideRaf) {
           cancelAnimationFrame(cameraGlideRaf);
           cameraGlideRaf = 0;
+          setOrbitBounds(showTyreBadges ? 'tyre' : 'hero');
+          if (showTyreBadges && tyreOverlay) {
+            updateStageMetrics();
+            tyreOverlay.classList.remove('hidden');
+            layoutTyreBadges();
+          }
         }
       });
-      const releasePointer = (e) => { activePointers.delete(e.pointerId); };
-      car.addEventListener('pointerup', releasePointer);
-      car.addEventListener('pointercancel', releasePointer);
-      car.addEventListener('pointerleave', releasePointer);
+      const blockZoom = (e) => { e.preventDefault(); };
+      document.addEventListener('gesturestart', blockZoom, { passive: false });
+      document.addEventListener('gesturechange', blockZoom, { passive: false });
+      car.addEventListener('wheel', blockZoom, { passive: false });
 
       if (stageMode) {
+        car.setAttribute('disable-zoom', '');
         car.setAttribute('camera-orbit', initialOrbit);
         car.setAttribute('field-of-view', initialFov);
-        car.setAttribute('min-field-of-view', '14deg');
-        car.setAttribute('max-field-of-view', '42deg');
-        car.setAttribute('min-camera-orbit', 'auto 8deg 0.022m');
-        car.setAttribute('max-camera-orbit', 'auto 95deg 0.185m');
+        car.setAttribute('min-field-of-view', initialFov);
+        car.setAttribute('max-field-of-view', initialFov);
+        setOrbitBounds('hero');
         applyStageTheme(params.get('theme') || 'dark');
       }
 
@@ -1199,7 +1255,6 @@
       }
 
       function resetCamera() {
-        userPinched = false;
         car.autoRotate = false;
         updateAutoRotateUI();
         if (stageMode && showTyreBadges) {
@@ -1217,6 +1272,7 @@
       const finishLoading = () => {
         if (loaded) return;
         loaded = true;
+        updateStageMetrics();
         loaderBar.style.width = '100%';
         requestAnimationFrame(() => {
           applyPaintToModel();

@@ -1,8 +1,7 @@
 import Foundation
 import Security
 
-/// 只存两样东西：会话 JSON、以及可能需要的调试句柄。
-/// 会话内容含 token，禁止写 UserDefaults / 文件 / 日志。
+/// 主应用私有会话。所有操作都限定私有组，避免无组查询命中共享项目。
 enum KeychainStore {
     private static let service = "com.example.cherycardemo"
 
@@ -11,12 +10,22 @@ enum KeychainStore {
         var errorDescription: String? { "Keychain 错误 \(status)" }
     }
 
-    static func save(_ data: Data, account: String) throws {
-        let query: [String: Any] = [
+    private static func privateQuery(account: String) throws -> [String: Any] {
+        guard let bundleID = Bundle.main.bundleIdentifier,
+              let group = Bundle.main.object(forInfoDictionaryKey: "PrivateKeychainAccessGroup") as? String,
+              !group.contains("$"), group == bundleID || group.hasSuffix("." + bundleID),
+              group != Bundle.main.object(forInfoDictionaryKey: "WidgetKeychainAccessGroup") as? String
+        else { throw Failure(status: errSecMissingEntitlement) }
+        return [
             kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccessGroup as String: group,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
+    }
+
+    static func save(_ data: Data, account: String) throws {
+        let query = try privateQuery(account: account)
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
@@ -31,24 +40,18 @@ enum KeychainStore {
     }
 
     static func load(account: String) -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
+        guard var query = try? privateQuery(account: account) else { return nil }
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
         return item as? Data
     }
 
-    static func delete(account: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
+    @discardableResult
+    static func delete(account: String) -> Bool {
+        guard let query = try? privateQuery(account: account) else { return false }
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }

@@ -20,7 +20,7 @@ struct WidgetSmallView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 2)
-                Image(systemName: snapshot.locked == false ? "lock.open.fill" : "lock.fill")
+                Image(systemName: snapshot.locked == nil ? "lock.slash" : (snapshot.locked == false ? "lock.open.fill" : "lock.fill"))
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Theme.tint(lockTone))
             }
@@ -56,7 +56,7 @@ struct WidgetSmallView: View {
 
             HStack(spacing: 4) {
                 if snapshot.demo {
-                    Text("DEMO")
+                    Text("演示")
                         .font(.system(size: 8.5, weight: .bold, design: .rounded))
                         .foregroundStyle(Theme.tint(.warn))
                         .padding(.horizontal, 4)
@@ -114,7 +114,7 @@ struct WidgetMediumView: View {
                 StatusChip(
                     text: snapshot.lockText,
                     tone: lockTone,
-                    icon: snapshot.locked == false ? "lock.open.fill" : "lock.fill"
+                    icon: snapshot.locked == nil ? "lock.slash" : (snapshot.locked == false ? "lock.open.fill" : "lock.fill")
                 )
 
                 Spacer(minLength: 2)
@@ -131,7 +131,7 @@ struct WidgetMediumView: View {
 
                 HStack(spacing: 4) {
                     if snapshot.demo {
-                        Text("DEMO")
+                        Text("演示")
                             .font(.system(size: 8.5, weight: .bold, design: .rounded))
                             .foregroundStyle(Theme.tint(.warn))
                             .padding(.horizontal, 4)
@@ -153,12 +153,20 @@ struct WidgetMediumView: View {
                 cell("空调", snapshot.acText, snapshot.acOn == true ? .accent : .neutral)
                 cell("电量", snapshot.batteryText, snapshot.batteryPercent != nil ? .ok : .neutral)
                 cell("燃油", snapshot.fuelText, snapshot.fuelPercent != nil ? .warn : .neutral)
-                cell("里程", snapshot.odometerText, .neutral)
+                cell("里程", shortOdometerText, .neutral)
                 cell("胎压", tyreText, tyreTone)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var shortOdometerText: String {
+        guard let km = snapshot.odometerKm else { return "—" }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 0
+        return formatter.string(from: NSNumber(value: km)) ?? CarSnapshot.trim(km)
     }
 
     /// 三态：true 告警 / false 四轮明确正常 / nil 未知。nil 绝不显示为正常。
@@ -188,7 +196,7 @@ struct WidgetMediumView: View {
                 .font(Theme.numeric(13, .bold))
                 .foregroundStyle(tone == .neutral ? .primary : Theme.tint(tone))
                 .lineLimit(1)
-                .minimumScaleFactor(0.72)
+                .minimumScaleFactor(0.62)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 6)
@@ -203,9 +211,9 @@ struct WidgetEmptyView: View {
             Image(systemName: "car.side")
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(Theme.accent)
-            Text("打开 App 同步车况")
+            Text("暂无车况")
                 .font(.system(size: 12, weight: .semibold))
-            Text("小组件仅读取本地快照，不单独联网")
+            Text("打开应用同步或重新选车")
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -221,7 +229,7 @@ extension View {
         if #available(iOSApplicationExtension 17.0, iOS 17.0, *) {
             containerBackground(for: .widget) { color }
         } else {
-            background(color)
+            padding(12).background(color)
         }
     }
 }

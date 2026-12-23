@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>PrivateKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>WidgetKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)$(WIDGET_KEYCHAIN_GROUP_SUFFIX)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.example.CheryCarDemo.refresh</string>
@@ -16,6 +20,10 @@
 				<string>cherycar</string>
 			</array>
 		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>iosamap</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

@@ -36,19 +36,20 @@ struct CarSnapshotEntity: AppEntity {
 struct CarSnapshotQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [CarSnapshotEntity] {
         let all = SnapshotStore.allSnapshots()
-        return identifiers.compactMap { id in
+        return identifiers.map { id in
             if id == "latest" {
-                return CarSnapshotEntity(id: "latest", displayName: "最近刷新的车辆")
+                return CarSnapshotEntity(id: id, displayName: "最近刷新的车辆")
             }
-            guard let item = all.first(where: { $0.id == id }) else { return nil }
-            return CarSnapshotEntity(id: item.id, displayName: "\(item.name) (\(item.id))")
+            // 保留失效的选择，否则系统可能把它重置为默认车辆。
+            let name = all.first(where: { $0.id == id })?.name ?? "车辆暂不可用"
+            return CarSnapshotEntity(id: id, displayName: name)
         }
     }
 
     func suggestedEntities() async throws -> [CarSnapshotEntity] {
         var result = [CarSnapshotEntity(id: "latest", displayName: "最近刷新的车辆")]
         result += SnapshotStore.allSnapshots().map {
-            CarSnapshotEntity(id: $0.id, displayName: "\($0.name) (\($0.id))")
+            CarSnapshotEntity(id: $0.id, displayName: $0.name)
         }
         return result
     }
@@ -61,7 +62,7 @@ struct CarSnapshotQuery: EntityQuery {
 @available(iOS 17.0, *)
 struct SelectCarIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "选择车辆"
-    static var description = IntentDescription("选择桌面小组件展示的车辆；默认显示最近刷新的车辆。")
+    static var description = IntentDescription("默认显示最近刷新的车辆。")
 
     @Parameter(title: "车辆")
     var vehicle: CarSnapshotEntity?
@@ -118,7 +119,7 @@ struct CarStatusWidget: Widget {
     var body: some WidgetConfiguration {
         makeConfiguration()
             .configurationDisplayName("车辆状态")
-            .description("门锁、续航、电量与胎压。长按可切换车辆，小组件不单独联网。")
+            .description("查看门锁、续航、油电与胎压")
             .supportedFamilies([.systemSmall, .systemMedium])
     }
 
@@ -126,7 +127,7 @@ struct CarStatusWidget: Widget {
         #if canImport(AppIntents)
         if #available(iOS 17.0, *) {
             return AppIntentConfiguration(
-                kind: "CarStatus",
+                kind: SnapshotStore.widgetKind,
                 intent: SelectCarIntent.self,
                 provider: ConfigurableSnapshotProvider()
             ) { entry in
@@ -134,7 +135,7 @@ struct CarStatusWidget: Widget {
             }
         }
         #endif
-        return StaticConfiguration(kind: "CarStatus", provider: LegacySnapshotProvider()) { entry in
+        return StaticConfiguration(kind: SnapshotStore.widgetKind, provider: LegacySnapshotProvider()) { entry in
             CarStatusWidgetView(entry: entry)
         }
     }
@@ -155,7 +156,8 @@ struct CarStatusWidgetView: View {
                 WidgetEmptyView()
             }
         }
-        .widgetURL(entry.snapshot.flatMap { URL(string: "cherycar://car/\($0.id)") })
+        .privacySensitive(entry.snapshot != nil)
+        .widgetURL(entry.snapshot.flatMap { $0.demo ? nil : URL(string: "cherycar://car/\($0.id)") })
         .widgetBackground(Theme.card)
     }
 }

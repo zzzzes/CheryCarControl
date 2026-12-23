@@ -3,12 +3,8 @@ import CheryVehicleSDK
 import SceneKit
 import UIKit
 
-/// 3D 交互展车台：支持 360° 水平 + 俯仰全方向无死角轨道查看、双指缩放与双击复位。
-/// 优先加载 `customModelURL`（用户导入的 `.usdz`）；艾瑞泽 8 其次加载 bundle 内
-/// `arrizo8.usdz`（2024 款 1.6T 智版外观，钻石银 + 黑色内饰），其他车型加载 `car.usdz`，
-/// 否则使用参数化光滑放样曲面车模（支持「现代 SUV / 溜背轿跑」双造型与 5 种车漆）。
+/// 支持水平旋转、俯仰与双击复位（锁定展示尺寸，不允许放大缩小）。优先使用随包车模，缺失时按车型生成参数化车身。
 struct CarSceneView: UIViewRepresentable {
-    var customModelURL: URL? = nil
     var vehicleName: String = ""
     var bodyStyle: CarBodyStyle = .suv
     var paintFinish: CarPaintFinish = .glacierSilver
@@ -27,13 +23,8 @@ struct CarSceneView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView(frame: CGRect(x: 0, y: 0, width: 360, height: 240))
-        let scene = Self.buildScene(
-            customModelURL: customModelURL,
-            vehicleName: vehicleName,
-            bodyStyle: bodyStyle,
-            paintFinish: paintFinish,
-            isDark: isDark
-        )
+        let resolvedURL = Self.builtInModelURL(for: vehicleName)
+        let scene = buildScene(from: resolvedURL)
         view.scene = scene
         view.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: true)
         view.backgroundColor = .clear
@@ -44,12 +35,9 @@ struct CarSceneView: UIViewRepresentable {
         view.isPlaying = true
         view.autoenablesDefaultLighting = false
 
-        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
-        pan.delegate = context.coordinator
+        let pan = context.coordinator.drag.pan
+        pan.addTarget(context.coordinator, action: #selector(Coordinator.handlePan(_:)))
         view.addGestureRecognizer(pan)
-
-        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePinch(_:)))
-        view.addGestureRecognizer(pinch)
 
         let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap))
         doubleTap.numberOfTapsRequired = 2
@@ -58,8 +46,7 @@ struct CarSceneView: UIViewRepresentable {
         context.coordinator.view = view
         context.coordinator.lastResetTrigger = resetTrigger
         context.coordinator.lastIsDark = isDark
-        context.coordinator.lastModelURL = customModelURL
-        context.coordinator.lastResolvedModelURL = customModelURL ?? Self.builtInModelURL(for: vehicleName)
+        context.coordinator.lastResolvedModelURL = resolvedURL
         context.coordinator.lastBodyStyle = bodyStyle
         context.coordinator.lastPaintFinish = paintFinish
         context.coordinator.lastShowTyreBadges = showTyreBadges
@@ -70,28 +57,29 @@ struct CarSceneView: UIViewRepresentable {
         context.coordinator.lastTyreSignature = Self.tyreSignature(tyres)
         context.coordinator.lastBadgeIsDark = isDark
         context.coordinator.updateBadgeDepthOpacity()
-        context.coordinator.didPlayArrival = true
+        // 开屏时挂载的车模等 stageReady 再入场，之后切换车型时直接显示。
+        context.coordinator.didPlayArrival = stageReady
+        if !stageReady {
+            scene.rootNode.childNode(withName: "car", recursively: false)?.opacity = 0
+        }
         return view
+    }
+
+    static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
+        view.removeGestureRecognizer(coordinator.drag.pan)
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
         var sceneRebuilt = false
-        let resolvedURL = customModelURL ?? Self.builtInModelURL(for: vehicleName)
+        let resolvedURL = Self.builtInModelURL(for: vehicleName)
         let needsRebuild = context.coordinator.lastResolvedModelURL != resolvedURL
             || (resolvedURL == nil && context.coordinator.lastBodyStyle != bodyStyle)
 
         if needsRebuild {
-            context.coordinator.lastModelURL = customModelURL
             context.coordinator.lastResolvedModelURL = resolvedURL
             context.coordinator.lastBodyStyle = bodyStyle
             context.coordinator.lastPaintFinish = paintFinish
-            let scene = Self.buildScene(
-                customModelURL: customModelURL,
-                vehicleName: vehicleName,
-                bodyStyle: bodyStyle,
-                paintFinish: paintFinish,
-                isDark: isDark
-            )
+            let scene = buildScene(from: resolvedURL)
             view.scene = scene
             view.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: true)
             context.coordinator.resetOrbit(animated: false)
@@ -138,7 +126,9 @@ struct CarSceneView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(distance: defaultDistance) }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    @MainActor
+    final class Coordinator: NSObject {
+        let drag = VehicleStageDrag()
         weak var view: SCNView?
         static let defaultYaw: Float = 0.66
         static let defaultPitch: Float = 0.22
@@ -147,14 +137,12 @@ struct CarSceneView: UIViewRepresentable {
         private var yaw: Float
         private var pitch: Float
         private var distance: Float
-        private var lastTranslation = CGPoint.zero
-        private var pinchStartDistance: Float
+        private var lastTranslation: CGPoint?
 
         init(distance: Float) {
             let clamped = max(4, distance)
             preferredDistance = clamped
             self.distance = clamped
-            pinchStartDistance = clamped
             yaw = Self.defaultYaw
             pitch = Self.defaultPitch
             super.init()
@@ -163,21 +151,12 @@ struct CarSceneView: UIViewRepresentable {
         var lastResetTrigger = 0
         var didPlayArrival = false
         var lastIsDark = false
-        var lastModelURL: URL?
         var lastResolvedModelURL: URL?
         var lastBodyStyle: CarBodyStyle = .suv
         var lastPaintFinish: CarPaintFinish = .glacierSilver
         var lastTyreSignature = ""
         var lastBadgeIsDark = false
         var lastShowTyreBadges = true
-
-        /// 允许水平旋转与外层 ScrollView 纵向滚动智能分离，避免手势打架。
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view else { return true }
-            let v = pan.velocity(in: view)
-            // 明显纵向快速滑动交给外层 ScrollView，水平或斜向滑动留给 3D 旋转
-            return abs(v.x) >= abs(v.y) * 0.55
-        }
 
         @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
             guard let view else { return }
@@ -186,34 +165,29 @@ struct CarSceneView: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 lastTranslation = .zero
+                fallthrough
             case .changed:
+                // 仅响应单指旋转查看，忽略双指手势并锁定展示大小。
+                guard gesture.numberOfTouches == 1 else {
+                    lastTranslation = nil
+                    return
+                }
                 let t = gesture.translation(in: view)
-                let dx = Float(t.x - lastTranslation.x) / Float(width)
-                let dy = Float(t.y - lastTranslation.y) / Float(height)
+                let previous = lastTranslation ?? t
                 lastTranslation = t
+                let dx = Float(t.x - previous.x) / Float(width)
+                let dy = Float(t.y - previous.y) / Float(height)
                 yaw -= dx * 4.6
                 pitch = max(0.08, min(1.28, pitch + dy * 2.2))
                 applyOrbit(animated: false)
                 updateBadgeDepthOpacity()
             case .ended:
+                guard lastTranslation != nil else { return }
                 let vx = Float(gesture.velocity(in: view).x) / Float(width)
                 let inertia = max(-0.52, min(0.52, -vx * 0.11))
                 yaw += inertia
                 applyOrbit(animated: true, duration: 0.30)
                 updateBadgeDepthOpacity()
-            default:
-                break
-            }
-        }
-
-        @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
-            switch gesture.state {
-            case .began:
-                pinchStartDistance = distance
-            case .changed:
-                let scale = max(0.55, min(1.85, Float(gesture.scale)))
-                distance = max(preferredDistance * 0.6, min(preferredDistance * 1.6, pinchStartDistance / scale))
-                applyOrbit(animated: false)
             default:
                 break
             }
@@ -558,24 +532,13 @@ struct CarSceneView: UIViewRepresentable {
 
     // MARK: - 3D 车辆驶入中央入场动画（SceneKit 回退车型同样支持）
 
-    private static func stageCarOffscreenForArrival(in scene: SCNScene) {
-        guard let car = scene.rootNode.childNode(withName: "car", recursively: false) else { return }
-        if car.value(forKey: "parkedZ") == nil {
-            car.setValue(NSNumber(value: car.position.z), forKey: "parkedZ")
-        }
-        let parkedZ = (car.value(forKey: "parkedZ") as? NSNumber)?.floatValue ?? car.position.z
-        car.position.z = parkedZ - 4.6
-        car.opacity = 0
-    }
-
     private static func playDriveInAnimation(in scene: SCNScene) {
         guard let car = scene.rootNode.childNode(withName: "car", recursively: false) else { return }
-        let parkedZ = (car.value(forKey: "parkedZ") as? NSNumber)?.floatValue ?? car.position.z
-        car.setValue(NSNumber(value: parkedZ), forKey: "parkedZ")
-        car.position.z = parkedZ - 4.6
+        let parkedPosition = car.position
+        car.position.z -= 4.6
         car.opacity = 0
 
-        let drive = SCNAction.move(to: SCNVector3(car.position.x, car.position.y, parkedZ), duration: 1.18)
+        let drive = SCNAction.move(to: parkedPosition, duration: 1.18)
         drive.timingFunction = { t in
             let inv = 1 - t
             return 1 - inv * inv * inv * inv
@@ -607,22 +570,14 @@ struct CarSceneView: UIViewRepresentable {
         return Bundle.main.url(forResource: "car", withExtension: "usdz")
     }
 
-    static func buildScene(
-        customModelURL: URL? = nil,
-        vehicleName: String = "",
-        bodyStyle: CarBodyStyle = .suv,
-        paintFinish: CarPaintFinish = .glacierSilver,
-        isDark: Bool
-    ) -> SCNScene {
-        if let url = customModelURL ?? builtInModelURL(for: vehicleName),
-           let scene = try? SCNScene(url: url, options: [.checkConsistency: true]) {
-            // Sketchfab 导出的艾瑞泽 8 在 SceneKit 中已车头朝 +Z，与展台相机/胎压标/接触阴影一致。
-            // 只对内置艾瑞泽 8 做真实包围盒居中；用户自带 USDZ 不做额外旋转。
-            decorateLoadedScene(scene, isDark: isDark)
-            updatePalette(in: scene, paintFinish: paintFinish, isDark: isDark)
+    private func buildScene(from builtInURL: URL?) -> SCNScene {
+        if let builtInURL, let scene = try? SCNScene(url: builtInURL, options: [.checkConsistency: true]) {
+            // 内置艾瑞泽 8 的车头朝 +Z，与展台相机和胎压标一致。
+            Self.decorateLoadedScene(scene, isDark: isDark)
+            Self.updatePalette(in: scene, paintFinish: paintFinish, isDark: isDark)
             return scene
         }
-        return sculptedCarScene(style: bodyStyle, paintFinish: paintFinish, isDark: isDark)
+        return Self.sculptedCarScene(style: bodyStyle, paintFinish: paintFinish, isDark: isDark)
     }
 
     /// 取节点子树在 `root` 坐标系下的真实轴对齐包围盒。

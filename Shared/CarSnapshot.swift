@@ -1,12 +1,17 @@
 import Foundation
+import Security
 
-/// App 写、小组件读的最小车况快照。
-/// 不含 VIN 全号、token、经纬度；id 只用 VIN 后六位，供深链与小组件选车定位。
+/// 跨进程只编码桌面展示字段。选车和深链使用匿名标识。
 struct CarSnapshot: Codable, Equatable, Identifiable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, locked, engineOn, acOn, odometerKm, fuelPercent, batteryPercent
+        case rangeKm, tyreWarning, fetchedAt, demo
+    }
+
     var id: String
     var name: String
-    var plate: String
-    var platform: String
+    var plate: String = ""
+    var platform: String = ""
     var locked: Bool?
     var engineOn: Bool?
     var acOn: Bool?
@@ -116,72 +121,68 @@ struct CarSnapshot: Codable, Equatable, Identifiable, Sendable {
 }
 
 enum SnapshotStore {
-    static let appGroup = "group.com.example.CheryCarDemo"
-    static let fileName = "snapshots.json"
+    static let widgetKind = "CarStatus"
 
-    /// App Group 不可用时退回各自容器：此时小组件读不到 App 写的数据，会显示空态。
-    /// 必须探测可写性，因为无 entitlement 的进程可能拿到不可写的 Group Container 路径。
-    static let directory: URL = {
-        if let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup),
-           (try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)) != nil,
-           FileManager.default.isWritableFile(atPath: shared.path) {
-            return shared
+    private enum StoreError: Error { case unavailable, invalidSnapshot }
+
+    private static func sharedQuery() throws -> [String: Any] {
+        // 模拟器的 AppIdentifierPrefix 可为空，直接使用与签名权限同源的展开值。
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "WidgetKeychainAccessGroup") as? String,
+              !group.contains("$"), group.hasSuffix(".CheryCarDemo.snapshots")
+        else { throw StoreError.unavailable }
+        return [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccessGroup as String: group,
+            kSecAttrService as String: "CarStatusWidget",
+            kSecAttrAccount as String: "snapshots.v1",
+        ]
+    }
+
+    static func load() throws -> [String: CarSnapshot] {
+        var query = try sharedQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return [:] }
+        guard status == errSecSuccess, let data = item as? Data else { throw StoreError.unavailable }
+        let snapshots = try JSONDecoder().decode([String: CarSnapshot].self, from: data)
+        return snapshots.filter { id, snapshot in
+            id == snapshot.id && !snapshot.demo && id.count == 32 && id.allSatisfy(\.isHexDigit)
         }
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("WidgetSnapshot", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
+    }
 
-    static let fileURL = directory.appendingPathComponent(fileName)
-
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys]
-        return encoder
-    }()
-    private static let decoder: JSONDecoder = {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }()
-
-    static func load() -> [String: CarSnapshot] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
-        guard let list = try? decoder.decode([CarSnapshot].self, from: data) else {
-            try? FileManager.default.moveItem(
-                at: fileURL,
-                to: fileURL.appendingPathExtension("corrupt-\(Int(Date().timeIntervalSince1970))"))
-            return [:]
+    /// 主应用一次替换当前车库，绝不和上一账号或已解绑车辆的缓存合并。
+    static func save(_ snapshots: [String: CarSnapshot]) throws {
+        guard snapshots.allSatisfy({ id, snapshot in
+            id == snapshot.id && !snapshot.demo && id.count == 32 && id.allSatisfy(\.isHexDigit)
+        }) else { throw StoreError.invalidSnapshot }
+        let query = try sharedQuery()
+        if snapshots.isEmpty {
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw StoreError.unavailable }
+            return
         }
-        return Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
+        let attributes: [String: Any] = [
+            kSecValueData as String: try JSONEncoder().encode(snapshots),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            let insert = query.merging(attributes) { _, new in new }
+            status = SecItemAdd(insert as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw StoreError.unavailable }
     }
 
     static func allSnapshots() -> [CarSnapshot] {
-        load().values.sorted { $0.fetchedAt > $1.fetchedAt }
-    }
-
-    enum StoreError: Error { case notWritable, encodeFailed }
-
-    static func save(_ snapshots: [String: CarSnapshot]) throws {
-        guard let data = try? encoder.encode(Array(snapshots.values)) else { throw StoreError.encodeFailed }
-        try data.write(to: fileURL, options: .atomic)
-    }
-
-    @discardableResult
-    static func merge(_ snapshot: CarSnapshot) throws -> [String: CarSnapshot] {
-        var all = load()
-        all[snapshot.id] = snapshot
-        try save(all)
-        return all
+        guard let snapshots = try? load() else { return [] }
+        return snapshots.values.sorted { $0.fetchedAt > $1.fetchedAt }
     }
 
     static func snapshot(for id: String?) -> CarSnapshot? {
-        let all = load()
-        if let id, !id.isEmpty, let matched = all[id] {
-            return matched
-        }
+        guard let all = try? load() else { return nil }
+        if let id { return all[id] }
         return all.values.max { $0.fetchedAt < $1.fetchedAt }
     }
 

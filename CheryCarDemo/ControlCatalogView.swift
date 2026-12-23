@@ -3,6 +3,8 @@ import CoreLocation
 import MapKit
 import CheryVehicleSDK
 
+// 仅供独立开发环境使用。车主版不编译原始参数表单。
+#if INTERNAL_TOOLS
 /// 只读协议目录浏览器：动作、字段、类型全部来自 SDK 的 control_catalog.json，
 /// 支持标量与嵌套 JSON（array / object）参数编辑与离线校验。
 struct ControlCatalogView: View {
@@ -1072,6 +1074,8 @@ struct STSPFeatureFormView: View {
     ]
 }
 
+#endif
+
 // MARK: - 行程记录（可视化轨迹地图 + 起终点中文地名 + 里程/时长/均速/油耗）
 
 struct TripRecordView: View {
@@ -1108,7 +1112,15 @@ struct TripRecordView: View {
                     if parsed.hasCumulativeStats || parsed.hasSwitchInfo {
                         cumulativeAndStatusCard
                     }
-                    footerHint
+                    if let destination = parsed.coordinates.last, parsed.coordinates.count > 1 {
+                        CarDirectionsButton(
+                            point: destination,
+                            title: "导航到终点",
+                            placeName: endPlace.isEmpty ? "行程终点" : endPlace,
+                            walking: false
+                        )
+                        .buttonStyle(GhostButtonStyle())
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -1400,14 +1412,6 @@ struct TripRecordView: View {
         .card(padding: 14, radius: 18)
     }
 
-    private var footerHint: some View {
-        Text("展示最近一次完整行程；受车端云接口限制，暂不支持按日期翻查历史列表。")
-            .font(.system(size: 11.5))
-            .foregroundStyle(.tertiary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
-    }
-
     private func resolveEndpoints() async {
         let coords = parsed.coordinates
         guard let first = coords.first, let last = coords.last else {
@@ -1419,6 +1423,8 @@ struct TripRecordView: View {
         let key = String(format: "%.4f,%.4f->%.4f,%.4f", first.latitude, first.longitude, last.latitude, last.longitude)
         guard geocodedTripKey != key else { return }
         geocodedTripKey = key
+        startPlace = ""
+        endPlace = ""
 
         // 串行调用 CLGeocoder，避免 Apple 地理编码并发限流导致起终点退回经纬度
         let s = await PlaceGeocoder.shared.resolve(lat: first.latitude, lon: first.longitude)

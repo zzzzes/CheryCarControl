@@ -1,4 +1,5 @@
 import BackgroundTasks
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import CheryVehicleSDK
@@ -33,8 +34,8 @@ struct Car: Identifiable, Equatable, Hashable {
 
     var id: String { vin }
 
-    /// 写入 App Group / 深链用的短标识，只暴露 VIN 后六位。
-    var snapshotID: String { String(vin.suffix(6)) }
+    /// 同车跨启动稳定，避免 VIN 尾号冲突。演示和实车的标识互不通用。
+    let snapshotID: String
 
     static func == (lhs: Car, rhs: Car) -> Bool { lhs.vin == rhs.vin }
     func hash(into hasher: inout Hasher) { hasher.combine(vin) }
@@ -67,8 +68,15 @@ struct Car: Identifiable, Equatable, Hashable {
     }
 
     init?(json: JSON) {
+        self.init(json: json, demo: false)
+    }
+
+    fileprivate init?(json: JSON, demo: Bool) {
         let vin = json["vin"].text
         guard vin.count == 17 else { return nil }
+        let identity = (demo ? "demo/" : "car/") + vin.uppercased()
+        self.snapshotID = SHA256.hash(data: Data(identity.utf8)).prefix(16)
+            .map { String(format: "%02x", $0) }.joined()
         self.raw = json
         self.vin = vin
         self.name = Self.friendlyName(from: json)
@@ -116,7 +124,7 @@ struct Notice: Equatable, Identifiable {
 }
 
 enum WidgetBridge {
-    static func reload() { WidgetCenter.shared.reloadAllTimelines() }
+    static func reload() { WidgetCenter.shared.reloadTimelines(ofKind: SnapshotStore.widgetKind) }
 }
 
 @MainActor
@@ -131,7 +139,8 @@ final class CarService: ObservableObject {
     @Published private(set) var permissionsMap: [String: JSON] = [:]
     @Published private(set) var featuresMap: [String: JSON] = [:]
     @Published private(set) var tripRecords: [String: TripRecordData] = [:]
-    @Published private(set) var snapshots: [String: CarSnapshot]
+    @Published private(set) var snapshots: [String: CarSnapshot] = [:]
+    @Published private(set) var widgetSyncFailed = false
     @Published private(set) var customNames: [String: String] = [:]
     @Published private(set) var pending: [CommandTicket] = []
     @Published private(set) var receipts: [String: String] = [:]
@@ -148,6 +157,10 @@ final class CarService: ObservableObject {
     private var lastAutoRefresh: Date?
     private var pendingDeepLinkID: String?
     private var restoreTask: Task<Void, Never>?
+    private var clearSessionTask: Task<Void, Never>?
+    private var sessionID = UUID()
+    private var stateRequests: [String: UUID] = [:]
+    private var restoringSnapshots = false
 
     /// 唯一 CheryClient 实例，所有真实网络调用串行化。
     let client: CheryClient
@@ -180,8 +193,6 @@ final class CarService: ObservableObject {
         } catch {
             fatalError("协议配置加载失败，检查 CheryVehicleSDK 资源是否打包: \(error)")
         }
-        pending = TicketStore.shared.all()
-        snapshots = SnapshotStore.load()
         if CommandLine.arguments.contains("-demo") {
             startDemo(openFirst: CommandLine.arguments.contains("-detail"))
         } else {
@@ -216,10 +227,11 @@ final class CarService: ObservableObject {
 
     /// 合成数据，仅供查看界面与状态流转，不登录、不联网、不下发任何车辆请求。
     func startDemo(openFirst: Bool = false) {
+        resetVehicleData()
+        pendingDeepLinkID = nil
         demo = true
         phase = .loggedIn
-        cars = DemoData.cars
-        demoStates = [:]
+        cars = DemoData.cars.compactMap { Car(json: $0.raw, demo: true) }
         for car in cars {
             let initial = DemoData.initialState(for: car)
             demoStates[car.vin] = initial
@@ -228,7 +240,7 @@ final class CarService: ObservableObject {
             permissionsMap[car.vin] = perms
             featuresMap[car.vin] = Self.parseFeatures(for: car, permissions: perms)
         }
-        notice = .warn("离线演示模式：所有数据为本地模拟，未联网")
+        notice = .warn("离线演示，使用模拟车况")
         if openFirst { deepLink = cars.first }
     }
 
@@ -237,22 +249,32 @@ final class CarService: ObservableObject {
     // MARK: - 会话
 
     private func restore() async {
-        defer { if phase == .starting { phase = .loggedOut } }
+        guard phase == .starting, !demo else { return }
+        let current = sessionID
         guard let data = KeychainStore.load(account: sessionAccount),
               let session = try? JSONDecoder().decode(Session.self, from: data)
-        else { return }
+        else {
+            publishSnapshots()
+            phase = .loggedOut
+            return
+        }
         do {
             try await client.importSession(session)
+            guard current == sessionID else { return }
+            restoringSnapshots = true
             phase = .loggedIn
             await loadCars()
-            consumePendingDeepLinkIfReady()
         } catch {
+            guard current == sessionID else { return }
+            publishSnapshots()
             phase = .loggedOut
         }
     }
 
     private func persistSession() async throws {
+        let current = sessionID
         let session = await client.exportSession()
+        guard current == sessionID, !demo else { throw CancellationError() }
         let data = try JSONEncoder().encode(session)
         try KeychainStore.save(data, account: sessionAccount)
     }
@@ -267,24 +289,18 @@ final class CarService: ObservableObject {
         forceLogout(reason: "已清除本机会话", level: .info)
     }
 
-    private func forceLogout(reason: String, level: Notice.Level) {
-        let wasDemo = demo
-        demo = false
+    private func resetVehicleData() {
+        sessionID = UUID()
+        stateRequests = [:]
+        restoringSnapshots = false
+        snapshots = [:]
+        widgetSyncFailed = false
+        customNames = [:]
         deepLink = nil
-        pendingDeepLinkID = nil
         demoStates = [:]
         lastAutoRefresh = nil
         lastRefreshFailed = [:]
         hasControlCredential = false
-        if !wasDemo {
-            KeychainStore.delete(account: sessionAccount)
-            Task { try? await client.clearSession() }
-        } else {
-            // 退出演示模式时清空所有演示票据，并恢复真实的共享快照缓存
-            pending.removeAll { $0.seq.hasPrefix("DEMO-") }
-            receipts = receipts.filter { !$0.key.contains("|DEMO-") }
-            snapshots = SnapshotStore.load()
-        }
         cars = []
         states = [:]
         stateTimes = [:]
@@ -292,8 +308,27 @@ final class CarService: ObservableObject {
         permissionsMap = [:]
         featuresMap = [:]
         tripRecords = [:]
+        pending = []
+        receipts = [:]
+    }
+
+    private func forceLogout(reason: String, level: Notice.Level) {
+        resetVehicleData()
+        pendingDeepLinkID = nil
+        var message = Notice(level: level, text: reason)
+        if !demo {
+            let deleted = KeychainStore.delete(account: sessionAccount)
+            clearSessionTask = Task { try? await client.clearSession() }
+            publishSnapshots()
+            if !deleted {
+                message = .warn("本机登录信息未清除，请解锁后重试")
+            } else if widgetSyncFailed {
+                message = .warn("小组件车况未能清除，请解锁后重新打开应用")
+            }
+        }
+        demo = false
         phase = .loggedOut
-        notice = Notice(level: level, text: reason)
+        notice = message
     }
 
     /// 设置仅保存在内存中的车控安全密码（`x-Rc-Pwd`），绝不落盘或写入 Keychain。
@@ -337,13 +372,30 @@ final class CarService: ObservableObject {
 
     // MARK: - 登录
 
+    private func beginLogin() async -> UUID? {
+        let current = sessionID
+        await clearSessionTask?.value
+        guard current == sessionID, !demo, phase == .loggedOut, busyAction == nil else { return nil }
+        resetVehicleData()
+        return sessionID
+    }
+
+    private func finishLogin(_ current: UUID) async throws {
+        guard current == sessionID, !demo else { throw CancellationError() }
+        // 新登录先清除共享项，再保存新会话。只在恢复原会话时读取已有快照。
+        publishSnapshots()
+        try await persistSession()
+        guard current == sessionID else { throw CancellationError() }
+        phase = .loggedIn
+        try await fetchCars()
+    }
+
     func login(phone: String, password: String) async {
         if demo { startDemo(); return }
+        guard let current = await beginLogin() else { return }
         await perform("登录") {
             try await self.client.login(phone: phone, password: password)
-            try await self.persistSession()
-            self.phase = .loggedIn
-            try await self.fetchCars()
+            try await self.finishLogin(current)
         }
     }
 
@@ -357,37 +409,78 @@ final class CarService: ObservableObject {
 
     func loginSMS(phone: String, code: String) async {
         if demo { startDemo(); return }
+        guard let current = await beginLogin() else { return }
         await perform("验证码登录") {
             try await self.client.loginSMS(phone: phone, code: code)
-            try await self.persistSession()
-            self.phase = .loggedIn
-            try await self.fetchCars()
+            try await self.finishLogin(current)
         }
     }
 
     // MARK: - 车辆
 
     func loadCars() async {
-        guard phase == .loggedIn else { return }
-        if demo { cars = DemoData.cars; return }
+        guard phase == .loggedIn, !demo else { return }
         await perform("读取车辆") { try await self.fetchCars() }
     }
 
     private func fetchCars() async throws {
+        let current = sessionID
         let raw = try await client.vehicles()
+        guard current == sessionID, !demo, phase == .loggedIn else { throw CancellationError() }
         cars = raw.compactMap(Car.init)
+        let vins = Set(cars.map(\.vin))
+        states = states.filter { vins.contains($0.key) }
+        stateTimes = stateTimes.filter { vins.contains($0.key) }
+        stateRequests = stateRequests.filter { vins.contains($0.key) }
+        lastRefreshFailed = lastRefreshFailed.filter { vins.contains($0.key) }
+        customNames = customNames.filter { vins.contains($0.key) }
+        healths = healths.filter { vins.contains($0.key) }
+        permissionsMap = permissionsMap.filter { vins.contains($0.key) }
+        featuresMap = featuresMap.filter { vins.contains($0.key) }
+        tripRecords = tripRecords.filter { vins.contains($0.key) }
+        pending = TicketStore.shared.all().filter { vins.contains($0.vin) }
+        if let deepLink, !vins.contains(deepLink.vin) { self.deepLink = nil }
+
+        var previous = snapshots
+        if restoringSnapshots {
+            restoringSnapshots = false
+            do { previous = try SnapshotStore.load() }
+            catch { widgetSyncFailed = true }
+        }
+        var retained: [String: CarSnapshot] = [:]
+        for car in cars {
+            guard var snapshot = previous[car.snapshotID], !snapshot.demo else { continue }
+            snapshot.name = widgetName(for: car)
+            retained[car.snapshotID] = snapshot
+        }
+        snapshots = retained
+        if previous != retained || widgetSyncFailed || cars.isEmpty { publishSnapshots() }
         if cars.isEmpty { notice = .warn("账号下没有可用车辆") }
+        consumePendingDeepLinkIfReady()
+    }
+
+    private func isCurrent(_ car: Car) -> Bool {
+        phase == .loggedIn && cars.contains { $0.snapshotID == car.snapshotID && $0.vin == car.vin }
     }
 
     /// 详情页进入 / 下拉刷新：车况 + 能力，顺带刷新小组件快照。
     func refreshAll(for car: Car) async {
+        let current = sessionID
         await loadState(for: car)
+        guard current == sessionID, isCurrent(car), !Task.isCancelled else { return }
         await loadCapabilities(for: car)
     }
 
-    /// 车库下拉刷新，以及后台刷新任务入口。
+    /// 车库下拉刷新，先核对仍绑定的车辆。
     func refreshAll() async {
-        for car in cars { await refreshAll(for: car) }
+        let current = sessionID
+        if !demo {
+            guard phase == .loggedIn, await perform("读取车辆", { try await self.fetchCars() }) else { return }
+        }
+        for car in cars {
+            guard current == sessionID, !Task.isCancelled else { return }
+            await refreshAll(for: car)
+        }
     }
 
     /// 从后台回到前台时按需刷新（默认 90 秒节流），避免每次切前台都打满接口，
@@ -400,6 +493,7 @@ final class CarService: ObservableObject {
     }
 
     func loadState(for car: Car) async {
+        guard isCurrent(car) else { return }
         if demo {
             let current = demoStates[car.vin] ?? DemoData.initialState(for: car)
             demoStates[car.vin] = current
@@ -407,54 +501,93 @@ final class CarService: ObservableObject {
             applyState(.object(current), for: car)
             return
         }
+        _ = await refreshSnapshot(for: car)
+    }
+
+    /// 手动同步只更新所选车辆，先确认该车仍在当前账号下。
+    func syncWidget(for car: Car) async {
+        guard !demo, isCurrent(car) else { return }
+        _ = await refreshSnapshot(for: car, checkBinding: true)
+    }
+
+    private func refreshSnapshot(for car: Car, checkBinding: Bool = false) async -> Bool {
+        guard !demo, isCurrent(car), !Task.isCancelled else { return false }
+        let current = sessionID
         let succeeded = await perform("刷新车况") {
-            let value = try await self.client.state(vin: car.vin)
-            guard value.object != nil else { throw CheryError.protocolError }
-            self.lastRefreshFailed[car.vin] = false
-            self.applyState(value, for: car)
+            if checkBinding { try await self.fetchCars() }
+            try await self.requestState(for: car)
             await self.persistSessionQuietly()
         }
-        if !succeeded {
-            lastRefreshFailed[car.vin] = true
+        guard current == sessionID, isCurrent(car), !Task.isCancelled else { return false }
+        if !succeeded { lastRefreshFailed[car.vin] = true }
+        return succeeded && !widgetSyncFailed
+    }
+
+    private func requestState(for car: Car) async throws {
+        guard !demo, isCurrent(car), !Task.isCancelled else { throw CancellationError() }
+        let request = UUID()
+        stateRequests[car.vin] = request
+        let value = try await client.state(vin: car.vin)
+        // 退出、切账号、解绑或更新的请求都会作废这个标记。
+        guard stateRequests[car.vin] == request, !demo, isCurrent(car), !Task.isCancelled
+        else { throw CancellationError() }
+        guard value.object?.isEmpty == false else { throw CheryError.protocolError }
+        if case .string(let vin) = value["vin"], !vin.isEmpty, vin.uppercased() != car.vin.uppercased() {
+            throw CheryError.protocolError
         }
+        lastRefreshFailed[car.vin] = false
+        applyState(value, for: car)
     }
 
     func displayName(for car: Car) -> String {
         if let cached = customNames[car.vin], !cached.isEmpty { return cached }
-        if let saved = VehicleVisualStore.loadCustomName(for: car.vin) { return saved }
+        if !demo, let saved = VehicleVisualStore.loadCustomName(for: car.vin) { return saved }
         return car.name
+    }
+
+    func widgetName(for car: Car) -> String {
+        let name = displayName(for: car).trimmingCharacters(in: .whitespacesAndNewlines)
+        // 云端偶尔把车架号或工厂代号当成车名，避免原样带到桌面。
+        guard !name.isEmpty, !name.localizedCaseInsensitiveContains(car.vin),
+              name.range(of: #"(?i)[a-z0-9]{17}|[nds]tsp|\d+\.\d{4,}|_"#, options: .regularExpression) == nil
+        else { return "我的爱车" }
+        return String(name.prefix(20))
     }
 
     func hasCustomName(for car: Car) -> Bool {
         if let cached = customNames[car.vin], !cached.isEmpty { return true }
-        return VehicleVisualStore.loadCustomName(for: car.vin) != nil
+        return !demo && VehicleVisualStore.loadCustomName(for: car.vin) != nil
     }
 
     func setCustomName(_ name: String, for car: Car) {
+        guard isCurrent(car) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        VehicleVisualStore.saveCustomName(trimmed, for: car.vin)
+        if !demo { VehicleVisualStore.saveCustomName(trimmed, for: car.vin) }
         if trimmed.isEmpty {
             customNames.removeValue(forKey: car.vin)
         } else {
             customNames[car.vin] = trimmed
         }
-        let resolved = displayName(for: car)
-        if var snap = snapshots[car.snapshotID] {
-            snap.name = resolved
-            if demo {
-                snapshots[car.snapshotID] = snap
-            } else {
-                if let merged = try? SnapshotStore.merge(snap) {
-                    snapshots = merged
-                } else {
-                    snapshots[car.snapshotID] = snap
-                }
-                WidgetBridge.reload()
-            }
+        guard var snapshot = snapshot(for: car) else { return }
+        snapshot.name = widgetName(for: car)
+        snapshots[car.snapshotID] = snapshot
+        if !demo { publishSnapshots() }
+    }
+
+    private func publishSnapshots() {
+        guard !demo else { return }
+        do {
+            try SnapshotStore.save(snapshots)
+            widgetSyncFailed = false
+            WidgetBridge.reload()
+        } catch {
+            widgetSyncFailed = true
+            notice = .warn("小组件同步失败，请稍后重试")
         }
     }
 
     private func applyState(_ value: JSON, for car: Car) {
+        guard isCurrent(car) else { return }
         let now = Date()
         states[car.vin] = value
         stateTimes[car.vin] = now
@@ -462,24 +595,14 @@ final class CarService: ObservableObject {
         healths[car.vin] = normalizedHealth
         let snapshot = CarSnapshot.make(
             car: car,
-            displayName: displayName(for: car),
+            displayName: widgetName(for: car),
             state: value,
             health: normalizedHealth,
             fetchedAt: now,
             demo: demo
         )
-        if demo {
-            // 演示模式严格隔离：绝不写入 App Group 共享 snapshots.json，避免覆盖真实车辆桌面小组件。
-            snapshots[car.snapshotID] = snapshot
-            return
-        }
-        do {
-            snapshots = try SnapshotStore.merge(snapshot)
-            WidgetBridge.reload()
-        } catch {
-            snapshots[car.snapshotID] = snapshot
-            notice = .warn("小组件快照写入失败：\(error.localizedDescription)")
-        }
+        snapshots[car.snapshotID] = snapshot
+        if !demo { publishSnapshots() }
     }
 
     func loadCapabilities(for car: Car) async {

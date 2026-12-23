@@ -405,7 +405,6 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = CheryCarDemo/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = CheryCarDemo;
-				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "用于近场扫描奇瑞车辆蓝牙数字钥匙广播，以便核验车辆蓝牙模块并在后续支持蓝牙解锁与落锁。";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "用于在解锁、开车窗、开尾门/前备箱、开天窗、远程启动或熄火前验证机主身份。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -439,7 +438,6 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = CheryCarDemo/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = CheryCarDemo;
-				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "用于近场扫描奇瑞车辆蓝牙数字钥匙广播，以便核验车辆蓝牙模块并在后续支持蓝牙解锁与落锁。";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "用于在解锁、开车窗、开尾门/前备箱、开天窗、远程启动或熄火前验证机主身份。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

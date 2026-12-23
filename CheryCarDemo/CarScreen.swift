@@ -219,18 +219,11 @@ struct HorizonCockpitView: View {
 
     @State private var sheetRequest: SheetRequest?
     @State private var activeModal: Modal?
-    @State private var visual: VehicleVisual = .default3D
-    @State private var bodyStyle: CarBodyStyle = .suv
     @State private var paintFinish: CarPaintFinish = .glacierSilver
     @State private var showTyreBadges = false
     @State private var resetStageTrigger = 0
     @State private var showingRenameAlert = false
     @State private var renameDraft = ""
-
-    private var supports3DViewing: Bool {
-        if case .customUSDZ = visual { return true }
-        return visual == .default3D
-    }
 
     private var tyreWarningLabel: String? {
         for item in tyres {
@@ -291,9 +284,8 @@ struct HorizonCockpitView: View {
                     VStack(spacing: 12) {
                         cockpitHeader
                         VehicleStageView(
-                            visual: visual,
                             vehicleName: car.name,
-                            bodyStyle: bodyStyle,
+                            bodyStyle: CarBodyStyle.defaultStyle(forVehicleName: car.name),
                             paintFinish: paintFinish,
                             locked: snapshot?.locked,
                             engineOn: snapshot?.engineOn,
@@ -302,14 +294,12 @@ struct HorizonCockpitView: View {
                             resetTrigger: resetStageTrigger,
                             stageReady: stageReady,
                             tyres: tyres,
-                            showTyreBadges: showTyreBadges,
-                            onCustomize: { activeModal = .visualPicker },
-                            onReset: { resetStageTrigger += 1 }
+                            showTyreBadges: showTyreBadges
                         )
                         .frame(height: stageHeight)
                         .padding(.horizontal, -16)
                         .overlay(alignment: .bottomTrailing) {
-                            if supports3DViewing, !tyres.isEmpty {
+                            if showTyreBadges || !tyres.isEmpty {
                                 let warnText = tyreWarningLabel
                                 Button {
                                     // 纯视角切换不触发物理震动反馈，避免切换胎压时手机震一下
@@ -384,12 +374,35 @@ struct HorizonCockpitView: View {
         .sheet(item: $activeModal) { modal in
             switch modal {
             case .visualPicker:
-                VehicleVisualPickerSheet(
-                    car: car,
-                    visual: $visual,
-                    bodyStyle: $bodyStyle,
-                    paintFinish: $paintFinish
-                )
+                VStack(spacing: 20) {
+                    Text("车身颜色").font(.headline)
+                    HStack(spacing: 4) {
+                        ForEach(CarPaintFinish.allCases) { finish in
+                            Button {
+                                paintFinish = finish
+                                VehicleVisualStore.savePaint(finish, for: car.vin)
+                                activeModal = nil
+                            } label: {
+                                VStack(spacing: 8) {
+                                    Circle()
+                                        .fill(Color(uiColor: finish.uiColor(isDark: isDark)))
+                                        .frame(width: 38, height: 38)
+                                        .overlay(Circle().stroke(Theme.cardStroke))
+                                        .padding(4)
+                                        .overlay(Circle().stroke(finish == paintFinish ? Theme.accent : .clear, lineWidth: 2))
+                                    Text(finish.displayName).font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(finish == paintFinish ? .isSelected : [])
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .presentationDetents([.height(182)])
+                .presentationDragIndicator(.visible)
             case .records:
                 NavigationStack { RecordsView(filterVIN: car.vin) }
             case .tripRecords:
@@ -407,15 +420,12 @@ struct HorizonCockpitView: View {
                 }
             }
             Button("取消", role: .cancel) {}
-        } message: {
-            Text("仅修改本机与小组件显示名，不影响 3D 艾瑞泽 8 车模与控车协议。")
         }
     }
 
     private func loadVisualPreferences(for target: Car) {
-        visual = VehicleVisualStore.load(for: target.vin)
-        bodyStyle = VehicleVisualStore.loadBodyStyle(for: target.vin, vehicleName: target.name)
         paintFinish = VehicleVisualStore.loadPaint(for: target.vin)
+        showTyreBadges = false
     }
 
     private func handleOpenArg() async {
@@ -458,7 +468,7 @@ struct HorizonCockpitView: View {
                     .accessibilityLabel("点击修改车辆名称")
 
                     if service.demo {
-                        Text("DEMO")
+                        Text("演示")
                             .font(.system(size: 9.5, weight: .bold, design: .rounded))
                             .foregroundStyle(Theme.tint(.warn))
                             .padding(.horizontal, 6)
@@ -511,12 +521,16 @@ struct HorizonCockpitView: View {
                 ) {
                     Task { await service.refreshAll(for: car) }
                 }
-                headerIconButton(icon: "camera.viewfinder", loading: false) {
+                .accessibilityLabel("刷新车况")
+                headerIconButton(icon: "paintpalette.fill", loading: false) {
                     activeModal = .visualPicker
                 }
+                .accessibilityLabel("车身颜色")
+                .accessibilityValue(paintFinish.displayName)
                 headerIconButton(icon: "clock.arrow.circlepath", loading: false, badge: !carTickets.isEmpty) {
                     activeModal = .records
                 }
+                .accessibilityLabel("控车记录")
             }
         }
     }
@@ -805,7 +819,7 @@ struct HorizonCockpitView: View {
         let active = acState == true
         let activeColor = Color(red: 0.18, green: 0.62, blue: 1.0)
         let loading = busyAction?.contains("空调") == true || busyAction?.contains("除霜") == true
-        let badgeText = acState == true ? "ON" : (acState == false ? "OFF" : "—")
+        let badgeText = acState == true ? "开" : (acState == false ? "关" : "—")
 
         return VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -828,7 +842,7 @@ struct HorizonCockpitView: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text("座舱气候")
+                            Text("车内空调")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(.primary)
                             Spacer(minLength: 4)
@@ -839,7 +853,7 @@ struct HorizonCockpitView: View {
                                 .padding(.vertical, 2)
                                 .background(active ? activeColor.opacity(0.16) : Theme.elevatedSurface, in: Capsule())
                         }
-                        Text(active ? "空调运行中" : (acState == nil ? "温控与除霜（状态未知）" : "温控与前后除霜"))
+                        Text(active ? "空调运行中" : (acState == nil ? "状态未知" : "温控与前后除霜"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(active ? activeColor : .secondary)
                             .lineLimit(1)
@@ -1016,282 +1030,414 @@ struct HorizonCockpitView: View {
 
 }
 
-// MARK: - 二级页顶栏（与首页自定义顶栏对齐，替代大标题导航栏的整块留白）
+// MARK: - 车辆位置与导航
 
-private struct TabPageHeader: View {
-    let title: String
-    let subtitle: String
+enum CarMapProvider: String, CaseIterable {
+    case amap, apple
+    var name: String { self == .amap ? "高德地图" : "Apple 地图" }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(.primary)
-            Text(subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+    private static func isValid(_ point: CLLocationCoordinate2D) -> Bool {
+        CLLocationCoordinate2DIsValid(point) && (point.latitude != 0 || point.longitude != 0)
+    }
+
+    private func amapURL(_ base: String, items: [(String, String)]) -> URL? {
+        guard var url = URLComponents(string: base) else { return nil }
+        url.queryItems = items.map { URLQueryItem(name: $0.0, value: $0.1) }
+        return url.url
+    }
+
+    /// 点击地图预览直接跳进所选地图查看车辆标点。
+    @MainActor
+    func openLocation(at point: CLLocationCoordinate2D, name: String) async -> Bool {
+        guard Self.isValid(point) else { return false }
+        let label = name.isEmpty ? "车辆位置" : name
+        switch self {
+        case .apple:
+            let item = MKMapItem(placemark: MKPlacemark(coordinate: point))
+            item.name = label
+            return item.openInMaps()
+        case .amap:
+            let lat = String(point.latitude), lon = String(point.longitude)
+            if let native = amapURL("iosamap://viewMap", items: [
+                ("sourceApplication", "CheryCarDemo"),
+                ("poiname", label),
+                ("lat", lat),
+                ("lon", lon),
+                ("dev", "0"),
+            ]), await UIApplication.shared.open(native) { return true }
+            guard let web = amapURL("https://uri.amap.com/marker", items: [
+                ("position", "\(lon),\(lat)"),
+                ("name", label),
+                ("src", "CheryCarDemo"),
+                ("callnative", "1"),
+            ]) else { return false }
+            return await UIApplication.shared.open(web)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+    }
+
+    /// 导航找车 / 导航到终点：直接弹出对应地图路线页。
+    @MainActor
+    func navigate(to point: CLLocationCoordinate2D, name: String, walking: Bool) async -> Bool {
+        guard Self.isValid(point) else { return false }
+        let label = name.isEmpty ? "车辆位置" : name
+        switch self {
+        case .apple:
+            let item = MKMapItem(placemark: MKPlacemark(coordinate: point))
+            item.name = label
+            let mode = walking ? MKLaunchOptionsDirectionsModeWalking : MKLaunchOptionsDirectionsModeDriving
+            return item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: mode])
+        case .amap:
+            let lat = String(point.latitude), lon = String(point.longitude)
+            if let native = amapURL("iosamap://path", items: [
+                ("sourceApplication", "CheryCarDemo"),
+                ("dlat", lat),
+                ("dlon", lon),
+                ("dname", label),
+                ("dev", "0"),
+                ("t", walking ? "2" : "0"),
+            ]), await UIApplication.shared.open(native) { return true }
+            guard let web = amapURL("https://uri.amap.com/navigation", items: [
+                ("to", "\(lon),\(lat),\(label)"),
+                ("mode", walking ? "walk" : "car"),
+                ("src", "CheryCarDemo"),
+                ("callnative", "1"),
+            ]) else { return false }
+            return await UIApplication.shared.open(web)
+        }
     }
 }
 
-// MARK: - Tab 2：车辆（面向车主的清爽视图：行程记录、车辆位置、外观车漆、蓝牙钥匙）
+struct CarDirectionsButton: View {
+    let point: CLLocationCoordinate2D
+    var title = "导航找车"
+    var placeName = "车辆位置"
+    var walking = true
+    @State private var choosingMap = false
+    @State private var openFailed = false
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            choosingMap = true
+        } label: {
+            Label(title, systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                .font(.subheadline.weight(.semibold))
+        }
+        .confirmationDialog("选择导航地图", isPresented: $choosingMap, titleVisibility: .visible) {
+            ForEach(CarMapProvider.allCases, id: \.self) { provider in
+                Button(provider.name) { open(with: provider) }
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("无法打开地图，请换用其他地图试试", isPresented: $openFailed) { Button("好", role: .cancel) {} }
+    }
+
+    private func open(with provider: CarMapProvider) {
+        Task { openFailed = !(await provider.navigate(to: point, name: placeName, walking: walking)) }
+    }
+}
+
+private struct VehicleLocation: View {
+    let point: CLLocationCoordinate2D
+    let placeName: String
+    @State private var region: MKCoordinateRegion
+    @State private var address = ""
+    @State private var choosingMap = false
+    @State private var openFailed = false
+    private struct Pin: Identifiable { let id = "vehicle" }
+
+    init(point: CLLocationCoordinate2D, placeName: String) {
+        self.point = point
+        self.placeName = placeName
+        _region = State(initialValue: MKCoordinateRegion(center: point,
+            span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)))
+    }
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            choosingMap = true
+        } label: {
+            Map(coordinateRegion: $region, interactionModes: [], annotationItems: [Pin()]) { _ in
+                MapMarker(coordinate: point, tint: Theme.accent)
+            }
+            .allowsHitTesting(false)
+            .frame(height: 196)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("点击在地图中查看车辆位置")
+        .confirmationDialog("选择地图", isPresented: $choosingMap, titleVisibility: .visible) {
+            ForEach(CarMapProvider.allCases, id: \.self) { provider in
+                Button(provider.name) { open(with: provider) }
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("无法打开地图，请换用其他地图试试", isPresented: $openFailed) { Button("好", role: .cancel) {} }
+        .task {
+            address = await PlaceGeocoder.shared.resolve(lat: point.latitude, lon: point.longitude)
+        }
+        if !address.isEmpty {
+            Button {
+                Haptics.tap()
+                choosingMap = true
+            } label: {
+                Label(address, systemImage: "mappin.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func open(with provider: CarMapProvider) {
+        Task { openFailed = !(await provider.openLocation(at: point, name: placeName)) }
+    }
+}
+
+// MARK: - 车辆
 
 struct VehicleTabView: View {
     @EnvironmentObject private var service: CarService
     let car: Car
+    @AppStorage("hideCarLocation") private var hideLocation = false
+    @State private var revealed = false
+    @State private var panel: ControlSheet?
+    @State private var showTrip = false
+    @State private var showRecords = false
 
-    @State private var showVisualPicker = false
-    @State private var showBLEDiagnostic = false
-    @State private var showTripRecords = false
-    @State private var showChargeControl = false
-    @State private var visual: VehicleVisual = .default3D
-    @State private var bodyStyle: CarBodyStyle = .suv
-    @State private var paintFinish: CarPaintFinish = .glacierSilver
-    @State private var mapRegion = MKCoordinateRegion(
-        center: CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737),
-        span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-    )
-    @State private var mapCenteredForKey = ""
-    @State private var locationAddress: String = ""
-    @State private var geocodedCoordKey = ""
-
-    private var state: JSON { service.state(for: car) }
-
-    /// 仅当车辆具备电池/混动信息且所属通道支持远程充电时才显示充电入口（纯燃油车隐藏）。
+    private var snapshot: CarSnapshot? { service.snapshot(for: car) }
     private var supportsRemoteCharge: Bool {
-        guard car.platform != "1" else { return false }
-        let snap = service.snapshot(for: car)
-        return snap?.batteryPercent != nil || snap?.electricRangeKm != nil || car.raw["powerType"].text == "2"
+        ["0", "2"].contains(car.platform) && (snapshot?.batteryPercent != nil
+            || snapshot?.electricRangeKm != nil || car.raw["powerType"].text == "2")
     }
 
-    private var coordinate: (lat: Double, lon: Double)? {
+    private var coordinate: CLLocationCoordinate2D? {
+        let state = service.state(for: car)
         func number(_ key: String) -> Double? {
             switch state[key] {
-            case .string(let text): return Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
-            case .number(let value): return value.isFinite ? value : nil
+            case .number(let value): return value
+            case .string(let value): return Double(value.trimmingCharacters(in: .whitespacesAndNewlines))
             default: return nil
             }
         }
-        guard let lat = number("lat"), let lon = number("lon"),
-              (-90...90).contains(lat), (-180...180).contains(lon),
-              !(lat == 0 && lon == 0) else { return nil }
-        return (lat, lon)
+        guard let lat = number("lat"), let lon = number("lon"), lat.isFinite, lon.isFinite,
+              lat != 0 || lon != 0 else { return nil }
+        let point = CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        return CLLocationCoordinate2DIsValid(point) ? point : nil
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
-                TabPageHeader(title: "车辆", subtitle: "行程 · 位置 · 外观 · 蓝牙钥匙")
-                vehicleToolsCard
+                HStack {
+                    Text("车辆").font(.title.bold())
+                    Spacer()
+                    Text(service.displayName(for: car)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                statusCard
                 positionCard
+                VStack(spacing: 0) {
+                    if car.platform == "1" {
+                        row("行程记录", icon: "map.fill") { showTrip = true }
+                            .disabled(service.busyAction != nil)
+                        Divider().padding(.leading, 40)
+                    }
+                    if supportsRemoteCharge {
+                        row("远程充电", icon: "bolt.batteryblock.fill", value: snapshot?.batteryText) { panel = .charge }
+                            .disabled(service.busyAction != nil)
+                        Divider().padding(.leading, 40)
+                    }
+                    VehicleReminders(car: car, odometer: snapshot?.odometerKm)
+                        .id(car.snapshotID)
+                    Divider().padding(.leading, 40)
+                    row("本车控车记录", icon: "clock.arrow.circlepath") { showRecords = true }
+                }
+                .card(padding: 10, radius: 18)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 16)
+            .padding(.vertical, 10)
         }
         .refreshable { await service.refreshAll(for: car) }
-        .background(Theme.background.ignoresSafeArea())
         .onAppear {
-            syncVehicleLocalState()
-            handleOpenArg()
+            let args = CommandLine.arguments
+            if car.platform == "1", let i = args.firstIndex(of: "-open"), args.indices.contains(i + 1), args[i + 1] == "trip" {
+                showTrip = true
+            }
         }
-        .onChange(of: car.vin) { _ in
-            syncVehicleLocalState()
-            handleOpenArg()
-        }
-        .sheet(isPresented: $showVisualPicker) {
-            VehicleVisualPickerSheet(
-                car: car,
-                visual: $visual,
-                bodyStyle: $bodyStyle,
-                paintFinish: $paintFinish
-            )
-        }
-        .sheet(isPresented: $showTripRecords) {
-            NavigationStack { TripRecordView(car: car) }
-        }
-        .sheet(isPresented: $showChargeControl) {
-            ControlSheetHost(car: car, sheet: .charge)
-        }
-        .sheet(isPresented: $showBLEDiagnostic) {
-            NavigationStack { BLEKeyDiagnosticView(car: car) }
-        }
+        .sheet(isPresented: $showTrip) { NavigationStack { TripRecordView(car: car) } }
+        .sheet(isPresented: $showRecords) { NavigationStack { RecordsView(filterVIN: car.vin) } }
+        .sheet(item: $panel) { ControlSheetHost(car: car, sheet: $0) }
     }
 
-    private func syncVehicleLocalState() {
-        visual = VehicleVisualStore.load(for: car.vin)
-        bodyStyle = VehicleVisualStore.loadBodyStyle(for: car.vin, vehicleName: car.name)
-        paintFinish = VehicleVisualStore.loadPaint(for: car.vin)
-        if let c = coordinate {
-            let key = "\(car.vin)|\(String(format: "%.4f", c.lat))|\(String(format: "%.4f", c.lon))"
-            if mapCenteredForKey != key {
-                mapCenteredForKey = key
-                mapRegion = MKCoordinateRegion(
-                    center: CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon),
-                    span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                )
-            }
-            if geocodedCoordKey != key {
-                geocodedCoordKey = key
-                locationAddress = ""
-                Task {
-                    let resolved = await PlaceGeocoder.shared.resolve(lat: c.lat, lon: c.lon)
-                    if geocodedCoordKey == key {
-                        locationAddress = resolved
-                    }
+    private var statusCard: some View {
+        let failed = service.lastRefreshFailed[car.vin] == true
+        return VStack(spacing: 15) {
+            HStack {
+                SectionHeader(title: "离车检查", icon: "checkmark.shield")
+                if failed {
+                    Text("更新失败").foregroundStyle(Theme.amber).font(.caption)
+                } else if let snapshot {
+                    let timeText: String = {
+                        guard let raw = snapshot.dataTime, !raw.isEmpty else { return snapshot.updatedLabel }
+                        return raw.count >= 16 ? String(raw.dropFirst(5).prefix(11)) : raw
+                    }()
+                    Text(timeText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                Button { Task { await service.refreshAll(for: car) } } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 28, height: 28)
+                }
+                .accessibilityLabel("刷新车况")
+                .disabled(service.busyAction != nil)
+            }
+            HStack(spacing: 0) {
+                status("门锁", value: snapshot?.shortLockText, attention: snapshot?.locked == false)
+                Divider()
+                status("发动机", value: snapshot?.engineText, attention: snapshot?.engineOn == true)
+                Divider()
+                status("空调", value: snapshot?.acText, attention: snapshot?.acOn == true)
+            }
+            if failed, let snapshot {
+                Text("上次同步 \(snapshot.fetchedAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .card(padding: 14, radius: 18)
     }
 
-    /// 调试/截图启动参数：`-screen vehicle -open trip` / `-open ble`。
-    private func handleOpenArg() {
-        let args = CommandLine.arguments
-        guard let index = args.firstIndex(of: "-open"), args.indices.contains(index + 1) else { return }
-        switch args[index + 1].lowercased() {
-        case "trip":
-            showTripRecords = true
-        case "visual", "car":
-            showVisualPicker = true
-        case "ble", "bluetooth":
-            showBLEDiagnostic = true
-        default:
-            break
+    private func status(_ title: String, value: String?, attention: Bool) -> some View {
+        VStack(spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value ?? "未知").font(.headline).foregroundStyle(attention ? Theme.amber : .primary)
         }
-    }
-
-    private struct MapPin: Identifiable {
-        let id = UUID()
-        let coordinate: CLLocationCoordinate2D
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private var positionCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let carName = service.displayName(for: car)
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 SectionHeader(title: "车辆位置", icon: "location.fill")
-                if let c = coordinate {
-                    Button {
-                        Haptics.tap()
-                        let coord = CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon)
-                        let item = MKMapItem(placemark: MKPlacemark(coordinate: coord))
-                        item.name = service.displayName(for: car)
-                        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDriving])
-                    } label: {
-                        Label("导航前往", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Theme.accent.opacity(0.12), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+                if hideLocation {
+                    Button(revealed ? "收起" : "查看") { revealed.toggle() }.font(.subheadline)
                 }
             }
-
-            if let c = coordinate {
-                Map(
-                    coordinateRegion: $mapRegion,
-                    interactionModes: [.zoom, .pan],
-                    annotationItems: [MapPin(coordinate: CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon))]
-                ) { pin in
-                    MapMarker(coordinate: pin.coordinate, tint: Theme.accent)
+            if !hideLocation || revealed {
+                if let point = coordinate {
+                    VehicleLocation(point: point, placeName: carName)
+                        .id("\(car.snapshotID)-\(point.latitude)-\(point.longitude)")
+                } else {
+                    Text("暂无位置，请刷新车况").font(.subheadline).foregroundStyle(.secondary)
                 }
-                .frame(height: 176)
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .onAppear { syncVehicleLocalState() }
-
-                HStack(spacing: 6) {
-                    Image(systemName: "mappin.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.accent)
-                    Text(locationAddress.isEmpty ? "正在解析停放位置…" : locationAddress)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+            }
+            HStack(spacing: 10) {
+                if !hideLocation || revealed, let point = coordinate {
+                    CarDirectionsButton(point: point, placeName: carName).buttonStyle(GhostButtonStyle())
                 }
-            } else {
-                Text("暂未获取到车辆停放位置，刷新车况或鸣笛寻车后会自动更新。")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                Button { panel = .findCar } label: {
+                    Label(car.platform == "1" ? "鸣笛闪灯" : "远程寻车", systemImage: "lightbulb.fill")
+                }
+                .buttonStyle(GhostButtonStyle())
+                .disabled(service.busyAction != nil)
             }
         }
-        .card()
+        .card(padding: 14, radius: 18)
     }
 
-    private var vehicleToolsCard: some View {
-        VStack(spacing: 0) {
-            if car.platform == "1" {
-                Button {
-                    Haptics.tap()
-                    showTripRecords = true
-                } label: {
-                    toolRow(icon: "map.fill", title: "行程记录", detail: "轨迹 · 里程 · 均速")
-                }
-                .buttonStyle(.plain)
-
-                Divider().padding(.leading, 48)
-            }
-
-            Button {
-                Haptics.tap()
-                showVisualPicker = true
-            } label: {
-                toolRow(icon: "paintbrush.fill", title: "爱车外观与名称", detail: "\(paintFinish.displayName)")
-            }
-            .buttonStyle(.plain)
-
-            Divider().padding(.leading, 48)
-
-            Button {
-                Haptics.tap()
-                showBLEDiagnostic = true
-            } label: {
-                toolRow(icon: "dot.radiowaves.left.and.right", title: "蓝牙钥匙探测", detail: "靠近车旁扫描")
-            }
-            .buttonStyle(.plain)
-
-            if supportsRemoteCharge {
-                Divider().padding(.leading, 48)
-
-                Button {
-                    Haptics.tap()
-                    showChargeControl = true
-                } label: {
-                    toolRow(
-                        icon: "bolt.batteryblock.fill",
-                        title: "远程充电",
-                        detail: service.snapshot(for: car)?.batteryText ?? "启停控制"
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .card(padding: 6, radius: 18)
+    private func row(_ title: String, icon: String, value: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) { VehicleToolLabel(title: title, icon: icon, value: value) }.buttonStyle(.plain)
     }
+}
 
-    private func toolRow(icon: String, title: String, detail: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 28)
-            Text(title)
-                .font(.system(size: 14.5, weight: .medium))
-                .foregroundStyle(.primary)
-            Spacer()
-            Text(detail)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.tertiary)
+private struct VehicleToolLabel: View {
+    let title: String
+    let icon: String
+    var value: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(Theme.accent).frame(width: 26)
+            Text(title).font(.subheadline.weight(.medium)).fixedSize()
+            Spacer(minLength: 4)
+            if let value { Text(value).font(.caption).lineLimit(1).foregroundStyle(.secondary) }
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 6)
+        .frame(minHeight: 46)
         .contentShape(Rectangle())
+    }
+}
+
+// 车位和保养目标仅存主应用的私有钥匙串。输入内容不进入小组件。
+private struct VehicleReminders: View {
+    let car: Car
+    let odometer: Double?
+    @AppStorage("hideCarLocation") private var hideLocation = false
+    @State private var note = ""
+    @State private var target: Int?
+    @State private var draft = ""
+    @State private var editingNote = false
+    @State private var editingMileage = false
+    @State private var saveFailed = false
+
+    private var noteKey: String { "parking.\(car.snapshotID)" }
+    private var mileageKey: String { "maintenance.\(car.snapshotID)" }
+    private var remaining: String {
+        guard let target else { return "设置里程" }
+        guard let odometer, odometer.isFinite, odometer >= 0 else { return "\(target) km" }
+        if odometer >= Double(target) { return "已到保养里程" }
+        return "还差 \(Int(ceil(Double(target) - odometer))) km"
+    }
+
+    var body: some View {
+        Button { draft = note; editingNote = true } label: {
+            VehicleToolLabel(title: "停车备注", icon: "parkingsign.circle.fill",
+                             value: note.isEmpty ? "记车位" : (hideLocation ? "查看" : note))
+        }
+        .buttonStyle(.plain)
+        .alert("停车备注", isPresented: $editingNote) {
+            TextField("例如 B2 层 A 区 16 号", text: $draft)
+            Button("保存") { save(String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)), for: noteKey) }
+                .disabled(draft.count > 60)
+            if !note.isEmpty { Button("清除", role: .destructive) { save("", for: noteKey) } }
+            Button("取消", role: .cancel) {}
+        }
+        Divider().padding(.leading, 40)
+        Button { draft = target.map(String.init) ?? ""; editingMileage = true } label: {
+            VehicleToolLabel(title: "下次保养", icon: "wrench.fill", value: remaining)
+        }
+        .buttonStyle(.plain)
+        .alert("下次保养里程（km）", isPresented: $editingMileage) {
+            TextField("请输入到期总里程", text: $draft).keyboardType(.numberPad)
+            Button("保存") { save(draft, for: mileageKey) }
+                .disabled(!(1...9_999_999).contains(Int(draft) ?? 0))
+            if target != nil { Button("清除", role: .destructive) { save("", for: mileageKey) } }
+            Button("取消", role: .cancel) {}
+        } message: {
+            if let odometer { Text("当前总里程 \(CarSnapshot.trim(odometer)) km") }
+        }
+        .alert("未能保存，请重试", isPresented: $saveFailed) { Button("好", role: .cancel) {} }
+        .onAppear {
+            note = load(noteKey)
+            target = Int(load(mileageKey))
+        }
+    }
+
+    private func load(_ key: String) -> String {
+        guard let data = KeychainStore.load(account: key) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func save(_ value: String, for key: String) {
+        do {
+            if value.isEmpty { KeychainStore.delete(account: key) }
+            else { try KeychainStore.save(Data(value.utf8), account: key) }
+            if key == noteKey { note = value } else { target = Int(value) }
+        } catch { saveFailed = true }
     }
 }
 
@@ -1307,7 +1453,8 @@ struct ProfileTabView: View {
     @State private var showRecords = false
     @State private var showWidgetPreview = false
     @State private var showSplashPreview = false
-    @State private var showDeveloperTools = false
+    @AppStorage(Haptics.preference) private var haptics = true
+    @AppStorage("hideCarLocation") private var hideLocation = false
     @State private var confirmingLogout = false
 
     private var selectedSplashStyle: SplashStyle {
@@ -1317,8 +1464,16 @@ struct ProfileTabView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                TabPageHeader(title: "我的", subtitle: "账号 · 外观主题 · 小组件")
+                Text("我的").font(.title.bold()).frame(maxWidth: .infinity, alignment: .leading)
                 ownerProfileCard
+
+                VStack(spacing: 12) {
+                    Toggle(isOn: $hideLocation) { Label("默认收起车辆位置", systemImage: "eye.slash.fill") }
+                    Divider()
+                    Toggle(isOn: $haptics) { Label("触感反馈", systemImage: "iphone.radiowaves.left.and.right") }
+                }
+                .font(.subheadline.weight(.medium))
+                .card(padding: 16, radius: 18)
 
                 // 外观主题与开启动画设置（随时在 App 内切换与预览）
                 VStack(alignment: .leading, spacing: 12) {
@@ -1378,7 +1533,11 @@ struct ProfileTabView: View {
                     Button {
                         showWidgetPreview = true
                     } label: {
-                        menuRow(icon: "square.grid.2x2", title: "桌面小组件", detail: "长按桌面添加")
+                        menuRow(
+                            icon: "square.grid.2x2",
+                            title: "桌面小组件",
+                            detail: service.widgetSyncFailed ? "需重新同步" : "预览与同步"
+                        )
                     }
                     .buttonStyle(.plain)
 
@@ -1408,14 +1567,10 @@ struct ProfileTabView: View {
                                         Image(systemName: selected ? "checkmark.circle.fill" : "car.side")
                                             .font(.system(size: 17, weight: .semibold))
                                             .foregroundStyle(selected ? Theme.accent : .secondary)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(service.displayName(for: car))
-                                                .font(.system(size: 14.5, weight: .semibold))
-                                                .foregroundStyle(.primary)
-                                            Text("\(car.maskedPlate.isEmpty ? "" : "\(car.maskedPlate) · ")车架号 \(car.maskedVIN)")
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(.secondary)
-                                        }
+                                        Text(service.displayName(for: car))
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
                                         Spacer()
                                         if selected {
                                             Text("当前")
@@ -1436,28 +1591,16 @@ struct ProfileTabView: View {
                     .card(padding: 14, radius: 18)
                 }
 
-                // 专业协议与调试项统一收拢到次级页面，普通日常使用完全不打扰
-                Button {
-                    Haptics.tap()
-                    showDeveloperTools = true
-                } label: {
-                    menuRow(icon: "wrench.and.screwdriver", title: "高级与开发者工具", detail: "协议目录 · 权限诊断")
-                }
-                .buttonStyle(.plain)
-                .card(padding: 6, radius: 18)
-
-                // 安全边界与会话退出
                 VStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "lock.shield.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.tint(.ok))
-                        Text("登录凭证仅保存在本机安全钥匙串中，控车指令绝不自动重复下发。")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                    DisclosureGroup("车模来源与授权") {
+                        Text("[Ddiaz Design · Sketchfab](https://sketchfab.com/3d-models/2023-chery-arrizo-8-290t-e6b69aa7329347f4bcd431d13b7dc915)\n车漆与内饰已调色，仅供非商业演示。[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)")
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 6)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
 
                     Button(role: .destructive) {
                         confirmingLogout = true
@@ -1506,9 +1649,6 @@ struct ProfileTabView: View {
                 showSplashPreview = false
             }
         }
-        .sheet(isPresented: $showDeveloperTools) {
-            NavigationStack { DeveloperToolsView(car: activeCar) }
-        }
     }
 
     private var ownerProfileCard: some View {
@@ -1534,9 +1674,6 @@ struct ProfileTabView: View {
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Text("车架号 \(activeCar.maskedVIN)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
         }
@@ -1585,7 +1722,7 @@ actor PlaceGeocoder {
                 return formatted
             }
         }
-        return String(format: "%.4f, %.4f", lat, lon)
+        return "暂无街道信息"
     }
 
     private static func format(placemark pm: CLPlacemark) -> String {
@@ -1612,173 +1749,6 @@ actor PlaceGeocoder {
     }
 }
 
-// MARK: - 高级与开发者工具（二级收纳页：仅供协议调试，不打扰日常车主使用）
-
-private struct DeveloperToolsView: View {
-    let car: Car
-    @EnvironmentObject private var service: CarService
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var showCatalog = false
-    @State private var showSTSPFeatures = false
-    @State private var showNtspRead = false
-    @State private var showControlPinSheet = false
-    @State private var controlPinInput = ""
-
-    private var permissions: JSON { service.permissions(for: car) }
-    private var features: JSON { service.features(for: car) }
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundStyle(Theme.accent)
-                    Text("以下为底层云端协议与调试入口，日常控车在「首页」和「车辆」页操作即可，无需在此配置。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .card(padding: 13, radius: 16)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    SectionHeader(title: "当前车辆协议信息", icon: "cpu")
-                    infoRow("通道平台", value: "\(car.platformName) (platform=\(car.platform))")
-                    Divider()
-                    infoRow("云端原始车型码", value: car.raw["vehicleName"].text.isEmpty ? "—" : car.raw["vehicleName"].text)
-                    Divider()
-                    infoRow("VIN", value: car.maskedVIN)
-                }
-                .card(padding: 14, radius: 18)
-
-                VStack(spacing: 0) {
-                    Button {
-                        controlPinInput = ""
-                        showControlPinSheet = true
-                    } label: {
-                        devRow(
-                            icon: "key.fill",
-                            title: "车控安全密码（x-Rc-Pwd）",
-                            detail: service.hasControlCredential ? "已设（仅内存）" : "未设置"
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    Divider().padding(.leading, 46)
-
-                    Button {
-                        showCatalog = true
-                    } label: {
-                        devRow(icon: "slider.horizontal.3", title: "全部协议动作目录", detail: "\(ControlCatalog.definitions.count) 项")
-                    }
-                    .buttonStyle(.plain)
-
-                    if car.platform == "2" {
-                        Divider().padding(.leading, 46)
-                        Button {
-                            showSTSPFeatures = true
-                        } label: {
-                            devRow(icon: "sparkles", title: "STSP 高级功能", detail: "\(STSPFeatureCatalog.all.count) 项")
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    if car.platform == "0" {
-                        Divider().padding(.leading, 46)
-                        Button {
-                            showNtspRead = true
-                        } label: {
-                            devRow(icon: "doc.text.magnifyingglass", title: "NTSP 只读车况探测", detail: "\(CarService.ntspReadRoutes.count) 条")
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .card(padding: 6, radius: 18)
-
-                CapabilityCard(car: car, features: features, permissions: permissions)
-            }
-            .padding(16)
-        }
-        .background(Theme.background.ignoresSafeArea())
-        .navigationTitle("高级与开发者工具")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-        }
-        .sheet(isPresented: $showCatalog) {
-            NavigationStack { ControlCatalogView(car: car) }
-        }
-        .sheet(isPresented: $showSTSPFeatures) {
-            NavigationStack { STSPFeaturesView(car: car) }
-        }
-        .sheet(isPresented: $showNtspRead) {
-            NavigationStack { NTSPReadQueryView(car: car) }
-        }
-        .sheet(isPresented: $showControlPinSheet) {
-            NavigationStack {
-                Form {
-                    Section {
-                        SecureField("输入车控安全密码（可选）", text: $controlPinInput)
-                    } header: {
-                        Text("内存态安全凭据")
-                    } footer: {
-                        Text("该凭据仅存于当前进程内存（请求头 x-Rc-Pwd），绝不写入磁盘或 Keychain，重启 App 自动失效。")
-                    }
-                    Section {
-                        Button("保存至内存") {
-                            Task {
-                                await service.setControlCredential(controlPinInput)
-                                showControlPinSheet = false
-                            }
-                        }
-                        if service.hasControlCredential {
-                            Button("清空内存凭据", role: .destructive) {
-                                Task {
-                                    await service.setControlCredential("")
-                                    showControlPinSheet = false
-                                }
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("车控安全密码")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { showControlPinSheet = false }
-                    }
-                }
-            }
-            .presentationDetents([.medium])
-        }
-    }
-
-    private func infoRow(_ title: String, value: String) -> some View {
-        HStack {
-            Text(title).font(.system(size: 12.5)).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).font(.system(size: 12, design: .monospaced)).multilineTextAlignment(.trailing)
-        }
-    }
-
-    private func devRow(icon: String, title: String, detail: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 26)
-            Text(title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(.primary)
-            Spacer()
-            Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
-            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 13)
-        .contentShape(Rectangle())
-    }
-}
-
 // MARK: - 指令记录列表
 
 struct RecordsView: View {
@@ -1801,81 +1771,16 @@ struct RecordsView: View {
                 }
             }
             if tickets.isEmpty {
-                Text("还没有下发过指令").foregroundStyle(.secondary)
+                Text("暂无控车记录").foregroundStyle(.secondary)
             }
             ForEach(tickets, id: \.identityKey) { ticket in
                 PendingTicketRow(ticket: ticket, receipt: service.receipts[ticket.identityKey])
             }
         }
-        .navigationTitle("指令记录")
+        .navigationTitle("控车记录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
         }
-    }
-}
-
-// MARK: - NTSP 只读路由探测（SDK Routes.read，不下发车控指令）
-
-struct NTSPReadQueryView: View {
-    let car: Car
-    @EnvironmentObject private var service: CarService
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var selectedPath: String = "/asd/v1/rt/data"
-    @State private var output: String = ""
-    @State private var loading = false
-
-    private var sortedRoutes: [(path: String, label: String)] { CarService.ntspReadRoutes }
-
-    var body: some View {
-        Form {
-            Section("选择 NTSP 只读路由") {
-                Picker("路由路径", selection: $selectedPath) {
-                    ForEach(sortedRoutes, id: \.path) { item in
-                        Text(item.label).tag(item.path)
-                    }
-                }
-                Button {
-                    Task { await runQuery() }
-                } label: {
-                    HStack {
-                        if loading { ProgressView().scaleEffect(0.8) }
-                        Text(loading ? "查询中…" : "发起只读查询")
-                    }
-                }
-                .disabled(loading || service.busyAction != nil)
-            }
-
-            if !output.isEmpty {
-                Section("返回结果（原始 JSON）") {
-                    Text(output)
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .textSelection(.enabled)
-                }
-            }
-        }
-        .navigationTitle("NTSP 只读车况探测")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-        }
-        .onAppear {
-            if !sortedRoutes.contains(where: { $0.path == selectedPath }), let first = sortedRoutes.first {
-                selectedPath = first.path
-            }
-        }
-    }
-
-    private func runQuery() async {
-        loading = true
-        let result = await service.queryNtspRead(car: car, path: selectedPath)
-        switch result {
-        case .success(let json):
-            output = (try? json.compact()) ?? "{}"
-        case .failure(let error):
-            output = "查询失败：\(error.localizedDescription)"
-        }
-        loading = false
     }
 }

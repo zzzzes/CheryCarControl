@@ -115,7 +115,7 @@ struct LoginView: View {
             Text("智联车控")
                 .font(.system(size: 34, weight: .bold))
                 .foregroundStyle(.white)
-            Text("非官方社区 SDK 演示 · 仅限本人已授权车辆")
+            Text("非官方应用 · 仅限本人已授权车辆")
                 .font(.system(size: 13))
                 .foregroundStyle(.white.opacity(0.78))
         }
@@ -212,10 +212,10 @@ struct LoginView: View {
                     .frame(width: 38, height: 38)
                     .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("无需账号 · 进入离线演示模式")
+                    Text("离线体验")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.primary)
-                    Text("体验 3D 展车、车控联动、胎压与小组件预览")
+                    Text("使用演示车况预览界面")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -230,14 +230,11 @@ struct LoginView: View {
     }
 
     private var securityFootnote: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("密码不落盘，登录后仅将 Token 存入系统 Keychain", systemImage: "lock.shield")
-            Label("每条车控指令均在发出前本地留痕，异常超时不重复下发", systemImage: "hand.tap")
-        }
-        .font(.system(size: 12))
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 4)
+        Label("登录凭证仅保存在本机", systemImage: "lock.shield")
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
     }
 
     private func requestSMS() {

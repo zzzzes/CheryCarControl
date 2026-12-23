@@ -1,3 +1,4 @@
+#if INTERNAL_TOOLS
 import CoreBluetooth
 import CheryVehicleSDK
 import SwiftUI
@@ -767,3 +768,4 @@ struct BLEKeyDiagnosticView: View {
         }
     }
 }
+#endif

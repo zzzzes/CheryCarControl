@@ -7,3 +7,6 @@ APP_BUNDLE_ID_PREFIX = com.example
 LOCAL_DEVELOPMENT_TEAM =
 
 #include? "LocalSigning.xcconfig"
+
+// 与两个 target 的默认私有组分开。签名前缀由 Xcode 在权限和 Info.plist 中统一展开。
+WIDGET_KEYCHAIN_GROUP_SUFFIX = $(APP_BUNDLE_ID_PREFIX).CheryCarDemo.snapshots

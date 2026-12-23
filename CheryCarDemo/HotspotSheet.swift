@@ -52,6 +52,7 @@ struct ControlSheetHost: View {
     var presetDefrost: Bool = false
 
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var service: CarService
     @State private var sending = false
     @State private var outcome: CommandOutcome?
 
@@ -87,9 +88,10 @@ struct ControlSheetHost: View {
                     }
                 }
                 .padding(16)
+                .disabled(service.busyAction != nil || sending)
             }
             .background(Theme.background.ignoresSafeArea())
-            .navigationTitle(sheet.title)
+            .navigationTitle(sheet == .tailgate && car.platform != "0" ? "尾门" : sheet.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -118,7 +120,7 @@ private struct DoorLockPanel: View {
                 icon: locked == false ? "lock.open.fill" : "lock.fill",
                 tone: locked == false ? .warn : locked == true ? .ok : .neutral,
                 title: "当前门锁：\(service.snapshot(for: car)?.lockText ?? "未知")",
-                detail: "锁车使用稳定接口；解锁属于实验入口，操作前需二次确认，并通过 Face ID / 指纹 / 锁屏密码验证机主身份。"
+                detail: "解锁前需要验证身份。"
             )
             HStack(spacing: 12) {
                 PanelActionButton(title: "整车落锁", icon: "lock.fill", tone: .accent, loading: sending) {
@@ -187,7 +189,7 @@ private struct ClimatePanel: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(acOn == true ? "空调已开启" : (acOn == false ? "空调已关闭" : "空调状态未知"))
                         .font(.system(size: 14.5, weight: .semibold))
-                    Text(isSTSP ? "STSP 平台 · 除霜与空调分开下发" : "设定温度 16–32℃ · 可同步前挡除霜")
+                    Text(isSTSP ? "前挡除霜需单独开启" : "设定温度 16–32℃ · 可同步前挡除霜")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -257,11 +259,11 @@ private struct ClimatePanel: View {
 
             // 3. 快捷温控预填与除霜控制（一键温控仅预填温度防误触；STSP 拆分独立开/关前除霜，NTSP/DTSP 支持前后除霜）
             HStack(spacing: 10) {
-                quickModeTile(icon: "sun.max", title: "预填升温 28°", active: Int(temperature) == 28) {
+                quickModeTile(icon: "sun.max", title: "升温 28°", active: Int(temperature) == 28) {
                     temperature = 28
                     if !isSTSP { defrostWithAir = true }
                 }
-                quickModeTile(icon: "snowflake", title: "预填降温 18°", active: Int(temperature) == 18) {
+                quickModeTile(icon: "snowflake", title: "降温 18°", active: Int(temperature) == 18) {
                     temperature = 18
                     defrostWithAir = false
                     backDefrostWithAir = false
@@ -352,8 +354,8 @@ private struct ClimatePanel: View {
             OutcomeBanner(outcome: outcome)
 
             Text(car.platform == "0"
-                 ? "指令会真实发往车辆，执行结果以车况回读为准。"
-                 : "指令会真实发往车辆；部分 DTSP/STSP 车型关闭空调可能联动熄火，请以实车行为为准。")
+                 ? "请在通风处使用远程空调。"
+                 : "请在通风处使用，关闭空调可能同时熄火。")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -451,10 +453,8 @@ private struct WindowPanel: View {
             SheetInfoBanner(
                 icon: "rectangle.split.3x1",
                 tone: .neutral,
-                title: supportsSingleWindow ? "支持整车或四窗独立控制" : "\(car.platformName) 平台仅支持整车车窗控制",
-                detail: supportsSingleWindow
-                    ? "NTSP 支持按车窗选择关/开/透气通风；整车控制作用于全部车窗。"
-                    : "协议仅定义整窗控制指令，不支持单扇车窗独立操作。"
+                title: supportsSingleWindow ? "选择车窗" : "全部车窗",
+                detail: "操作前请确认车窗附近无人。"
             )
 
             if supportsSingleWindow {
@@ -475,7 +475,7 @@ private struct WindowPanel: View {
                 PanelActionButton(title: "关闭", icon: "arrow.up.to.line", tone: .accent, loading: sending) {
                     Task { await sendWindow(mode: 0, modeLabel: "关闭") }
                 }
-                PanelActionButton(title: "通风", icon: "wind", tone: .ok, loading: sending) {
+                PanelActionButton(title: "通风", icon: "wind", tone: .ok, loading: sending, confirm: "确认开窗通风？", requireAuth: true) {
                     Task { await sendWindow(mode: 2, modeLabel: "通风") }
                 }
                 PanelActionButton(
@@ -536,21 +536,19 @@ private struct FindCarPanel: View {
             SheetInfoBanner(
                 icon: "speaker.wave.3.fill",
                 tone: .accent,
-                title: isDTSP ? "DTSP 平台仅支持「闪灯鸣笛」寻车" : "闪灯或鸣笛持续约 30 秒",
-                detail: isDTSP
-                    ? "DTSP 协议未提供独立闪灯或独立鸣笛模式，已按平台能力收敛。"
-                    : "地库或夜间寻车建议优先使用「仅闪灯」避免扰民。"
+                title: isDTSP ? "闪灯并鸣笛" : "闪灯或鸣笛寻车",
+                detail: isDTSP ? "请留意周围行人。" : "夜间建议只闪灯。"
             )
             HStack(spacing: 10) {
                 if !isDTSP {
                     PanelActionButton(title: "仅闪灯", icon: "lightbulb.fill", tone: .neutral, loading: sending) {
                         Task { await run(1, "闪灯寻车") }
                     }
-                    PanelActionButton(title: "仅鸣笛", icon: "speaker.wave.2.fill", tone: .neutral, loading: sending) {
+                    PanelActionButton(title: "仅鸣笛", icon: "speaker.wave.2.fill", tone: .neutral, loading: sending, confirm: "确认鸣笛寻车？") {
                         Task { await run(2, "鸣笛寻车") }
                     }
                 }
-                PanelActionButton(title: "闪灯鸣笛", icon: "megaphone.fill", tone: .accent, loading: sending) {
+                PanelActionButton(title: "闪灯鸣笛", icon: "megaphone.fill", tone: .accent, loading: sending, confirm: "确认闪灯并鸣笛？") {
                     Task { await run(3, "闪灯鸣笛") }
                 }
             }
@@ -594,9 +592,7 @@ private struct EnginePanel: View {
                 icon: "bolt.car.fill",
                 tone: service.snapshot(for: car)?.engineOn == true ? .warn : .neutral,
                 title: "当前动力状态：\(service.snapshot(for: car)?.engineText ?? "未知")",
-                detail: isSTSP
-                    ? "STSP 平台运行时长由车端默认控制；启动前请确保停放在通风安全环境。"
-                    : "启动发动机前请确保车辆停放在通风安全环境；熄火属于实验入口。"
+                detail: isSTSP ? "请在通风处启动，运行时长由车辆决定。" : "请确认车辆停在通风处。"
             )
 
             if !isSTSP {
@@ -663,8 +659,8 @@ private struct TailgatePanel: View {
             SheetInfoBanner(
                 icon: "car.side.rear.open",
                 tone: .neutral,
-                title: "电动尾门 / 前备箱远程启闭",
-                detail: "开启前请确认车尾或车头上方无障碍物；是否配备硬件以实车为准。"
+                title: car.platform == "0" ? "尾门与前备箱" : "电动尾门",
+                detail: "请确认周围无人且上方没有障碍物。"
             )
 
             VStack(alignment: .leading, spacing: 8) {
@@ -690,7 +686,7 @@ private struct TailgatePanel: View {
 
             if car.platform == "0" {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("前备箱（仅 NTSP 部分纯电车型）")
+                    Text("前备箱")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
                     HStack(spacing: 12) {
@@ -763,10 +759,8 @@ private struct SeatPanel: View {
             SheetInfoBanner(
                 icon: mode == .heating ? "flame.fill" : "snowflake",
                 tone: mode == .heating ? .warn : .accent,
-                title: mode == .heating ? "独立调节座椅加热档位（0 关闭，1–3 档）" : "独立调节座椅通风档位（0 关闭，1–3 档）",
-                detail: isSTSP
-                    ? "STSP 平台加热与通风分开发送，通风仅支持前排，不支持指定时长。"
-                    : "仅下发所选模式参数，不会自动开关空调。"
+                title: mode == .heating ? "座椅加热" : "座椅通风",
+                detail: isSTSP ? "通风仅支持前排。" : "座椅和空调可单独控制。"
             )
 
             VStack(spacing: 12) {
@@ -919,8 +913,8 @@ private struct SunroofSteeringPanel: View {
                 SheetInfoBanner(
                     icon: "exclamationmark.triangle.fill",
                     tone: .warn,
-                    title: "DTSP 平台暂不支持远程天窗与方向盘加热",
-                    detail: "当前协议仅 NTSP 与 STSP 支持天窗及方向盘加热控制，已屏蔽不可用操作避免必败。"
+                    title: "此车暂不支持远程操作",
+                    detail: "请在车内控制天窗和方向盘加热。"
                 )
             } else {
                 VStack(alignment: .leading, spacing: 10) {
@@ -941,7 +935,7 @@ private struct SunroofSteeringPanel: View {
                         PanelActionButton(title: "关闭天窗", icon: "rectangle.fill", tone: .accent, loading: sending) {
                             Task { await sendSunroof("0", "关闭天窗") }
                         }
-                        PanelActionButton(title: "翘起通风", icon: "wind", tone: .ok, loading: sending) {
+                        PanelActionButton(title: "翘起通风", icon: "wind", tone: .ok, loading: sending, confirm: "确认翘起天窗通风？", requireAuth: true) {
                             Task { await sendSunroof("2", "天窗通风") }
                         }
                         PanelActionButton(
@@ -1036,10 +1030,8 @@ private struct ChargeControlPanel: View {
             SheetInfoBanner(
                 icon: "bolt.batteryblock.fill",
                 tone: supported ? .ok : .warn,
-                title: supported ? "远程充电启停控制" : "DTSP 平台暂不支持远程充电启停",
-                detail: supported
-                    ? "请先确认已插枪连接充电桩；当前电量 \(service.snapshot(for: car)?.batteryText ?? "—")。"
-                    : "当前仅 NTSP 与 STSP 平台支持 charge_start_stop_control 指令。"
+                title: supported ? "远程充电" : "此车暂不支持远程充电",
+                detail: supported ? "请确认充电枪已连接。" : "请在车内操作。"
             )
 
             if supported {

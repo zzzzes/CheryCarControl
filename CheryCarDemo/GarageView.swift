@@ -33,12 +33,6 @@ struct GarageCarCard: View {
                         Text(car.name)
                             .font(.system(size: 17, weight: .bold))
                             .lineLimit(1)
-                        Text(car.platformName)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Theme.accent.opacity(0.12), in: Capsule())
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
@@ -100,6 +94,26 @@ struct GarageCarCard: View {
     }
 }
 
+// 记录使用车主能读懂的名称，保留原始动作标识给回执查询。
+extension CommandTicket {
+    var ownerTitle: String {
+        switch action {
+        case "lock", "unlock": return "车门锁"
+        case "engine", "start_engine", "stop_engine": return "发动机"
+        case "air": return "空调与除霜"
+        case "find_car": return "寻车"
+        case "window": return "车窗"
+        case "sunroof": return "天窗"
+        case "tailgate": return "尾门"
+        case "frunk_control": return "前备箱"
+        case "seat": return "座椅"
+        case "steering_wheel_control": return "方向盘加热"
+        case "charge_start_stop_control": return "充电"
+        default: return seq.hasPrefix("DEMO-") ? action : "车辆控制"
+        }
+    }
+}
+
 // MARK: - 指令票据行
 
 struct PendingTicketRow: View {
@@ -131,13 +145,11 @@ struct PendingTicketRow: View {
             .frame(width: 34, height: 34)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(ticket.action).font(.system(size: 14, weight: .semibold))
-                Text("\(ticket.vin.suffix(6)) · \(ticket.seq.isEmpty ? "未取得回执号" : ticket.seq)")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(receipt ?? (ticket.seq.isEmpty ? "网络异常未取得服务端编号" : "等待查询回执"))
+                Text(ticket.ownerTitle).font(.system(size: 14, weight: .semibold))
+                if service.cars.count > 1, let car = service.cars.first(where: { $0.vin == ticket.vin }) {
+                    Text(service.displayName(for: car)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text(receipt ?? (ticket.seq.isEmpty ? "结果未知，请核对车况" : "等待车辆回复"))
                     .font(.caption2)
                     .foregroundStyle(isFinal ? Theme.tint(tone) : .secondary)
             }

@@ -42,12 +42,9 @@ struct CheryCarDemoApp: App {
             }
             let work = Task { @MainActor in
                 let ok = await service.performBackgroundRefresh()
-                refresh.setTaskCompleted(success: ok)
+                refresh.setTaskCompleted(success: ok && !Task.isCancelled)
             }
-            refresh.expirationHandler = {
-                work.cancel()
-                refresh.setTaskCompleted(success: false)
-            }
+            refresh.expirationHandler = { work.cancel() }
         }
     }
 }
