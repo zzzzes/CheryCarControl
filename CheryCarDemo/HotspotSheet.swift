@@ -176,11 +176,12 @@ private struct ClimatePanel: View {
     }
 
     private var isSTSP: Bool { car.platform == "2" }
+    private var isDTSP: Bool { car.platform == "1" }
     private var acOn: Bool? { service.snapshot(for: car)?.acOn }
     private var effectiveAirType: String {
         let raw = car.raw["airType"].text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let n = Int(raw) { return String(n) }
-        return "0"
+        return isDTSP ? "1" : "0"
     }
 
     var body: some View {
@@ -319,10 +320,18 @@ private struct ClimatePanel: View {
                 Button {
                     Haptics.tap()
                     Task {
+                        var params: [String: JSON] = [
+                            "airType": .string(effectiveAirType),
+                            "airControlType": .string("0"),
+                        ]
+                        if isDTSP {
+                            params["temperature"] = .string(String(format: "%.1f", temperature))
+                            params["times"] = .string(String(minutes))
+                        }
                         await send(
                             action: "air",
                             label: "关闭空调",
-                            params: ["airType": .string(effectiveAirType), "airControlType": .string("0")]
+                            params: params
                         )
                     }
                 } label: {
@@ -400,7 +409,7 @@ private struct ClimatePanel: View {
         var params: [String: JSON] = [
             "airType": .string(effectiveAirType),
             "airControlType": .string("1"),
-            "temperature": .string(String(temp)),
+            "temperature": .string(isDTSP ? String(format: "%.1f", Double(temp)) : String(temp)),
         ]
         if !isSTSP {
             params["times"] = .string(String(minutes))
@@ -666,7 +675,7 @@ private struct TailgatePanel: View {
                 icon: "car.side.rear.open",
                 tone: .neutral,
                 title: car.platform == "0" ? "尾门与前备箱" : "电动尾门",
-                detail: "请确认周围无人且上方没有障碍物。"
+                detail: "仅配备电动尾门的车型支持远程开闭；操作前请确认周围无人且上方无障碍物。"
             )
 
             VStack(alignment: .leading, spacing: 8) {
@@ -753,7 +762,13 @@ private struct SeatPanel: View {
     @State private var minutes = 15
 
     private var isSTSP: Bool { car.platform == "2" }
+    private var isDTSP: Bool { car.platform == "1" }
     private var supportsRear: Bool { !(isSTSP && mode == .ventilation) }
+    private var effectiveAirType: String {
+        let raw = car.raw["airType"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let n = Int(raw) { return String(n) }
+        return isDTSP ? "1" : "0"
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -766,7 +781,9 @@ private struct SeatPanel: View {
                 icon: mode == .heating ? "flame.fill" : "snowflake",
                 tone: mode == .heating ? .warn : .accent,
                 title: mode == .heating ? "座椅加热" : "座椅通风",
-                detail: isSTSP ? "通风仅支持前排。" : "座椅和空调可单独控制。"
+                detail: isSTSP
+                    ? "通风仅支持前排。"
+                    : (isDTSP ? "随空调通道同步下发，需车辆熄火且钥匙在车外。" : "座椅和空调可单独控制。")
             )
 
             VStack(spacing: 12) {
@@ -858,38 +875,74 @@ private struct SeatPanel: View {
 
     private func applySeat(turnAllOff: Bool) async {
         sending = true; outcome = nil
-        var params: [String: JSON] = [:]
         let d = turnAllOff ? 0 : driverLevel
         let p = turnAllOff ? 0 : passengerLevel
         let rl = turnAllOff ? 0 : rearLeftLevel
         let rr = turnAllOff ? 0 : rearRightLevel
+        let label = turnAllOff ? "关闭\(mode.rawValue)" : mode.rawValue
 
-        if mode == .heating {
-            params["mSeatHeating"] = .string(String(d))
-            params["pSeatHeating"] = .string(String(p))
-            if supportsRear {
-                params["blSeatHeating"] = .string(String(rl))
-                params["brSeatHeating"] = .string(String(rr))
-                if turnAllOff && isSTSP {
-                    params["bmSeatHeating"] = .string("0")
-                }
+        var params: [String: JSON] = [:]
+        let action: String
+        if isDTSP {
+            // DTSP 的座椅加热/通风复用 /airState 接口，服务端要求附带 airType、airState、airTemperature、airTime，
+            // 否则返回 401「请求参数格式不正确」。且仅发送实际选中的座位，避免未配后排加热的轿车触发参数校验失败。
+            action = "air"
+            let anySeatOn = d > 0 || p > 0 || rl > 0 || rr > 0
+            let acCurrentlyOn = service.snapshot(for: car)?.acOn == true
+            params["airType"] = .string(effectiveAirType)
+            params["airControlType"] = .string((anySeatOn || acCurrentlyOn) ? "1" : "0")
+            params["temperature"] = .string("22.0")
+            params["times"] = .string(String(minutes))
+
+            let (mKey, pKey, blKey, brKey) = mode == .heating
+                ? ("mSeatHeating", "pSeatHeating", "blSeatHeating", "brSeatHeating")
+                : ("mSeatAiry", "pSeatAiry", "blSeatAiry", "brSeatAiry")
+            if turnAllOff || !anySeatOn {
+                params[mKey] = .string("0")
+                params[pKey] = .string("0")
+                if rearLeftLevel > 0 { params[blKey] = .string("0") }
+                if rearRightLevel > 0 { params[brKey] = .string("0") }
+            } else {
+                if d > 0 { params[mKey] = .string(String(d)) }
+                if p > 0 { params[pKey] = .string(String(p)) }
+                if rl > 0 { params[blKey] = .string(String(rl)) }
+                if rr > 0 { params[brKey] = .string(String(rr)) }
             }
         } else {
-            params["mSeatAiry"] = .string(String(d))
-            params["pSeatAiry"] = .string(String(p))
-            if supportsRear {
-                params["blSeatAiry"] = .string(String(rl))
-                params["brSeatAiry"] = .string(String(rr))
+            action = "seat"
+            if mode == .heating {
+                params["mSeatHeating"] = .string(String(d))
+                params["pSeatHeating"] = .string(String(p))
+                if supportsRear {
+                    params["blSeatHeating"] = .string(String(rl))
+                    params["brSeatHeating"] = .string(String(rr))
+                    if turnAllOff && isSTSP {
+                        params["bmSeatHeating"] = .string("0")
+                    }
+                }
+            } else {
+                params["mSeatAiry"] = .string(String(d))
+                params["pSeatAiry"] = .string(String(p))
+                if supportsRear {
+                    params["blSeatAiry"] = .string(String(rl))
+                    params["brSeatAiry"] = .string(String(rr))
+                }
             }
-        }
-        if !isSTSP {
-            params["times"] = .number(Double(minutes))
+            if !isSTSP {
+                params["times"] = .number(Double(minutes))
+            }
         }
 
         do {
-            _ = try ControlCatalog.validatedParameters(action: "seat", parameters: params, platform: car.platform)
-            let label = turnAllOff ? "关闭\(mode.rawValue)" : mode.rawValue
-            outcome = await service.sendControl(action: "seat", label: label, params: params, car: car)
+            _ = try ControlCatalog.validatedParameters(action: action, parameters: params, platform: car.platform)
+            let result = await service.sendControl(action: action, label: label, params: params, car: car)
+            outcome = result
+            if turnAllOff && result.succeeded {
+                driverLevel = 0
+                passengerLevel = 0
+                rearLeftLevel = 0
+                rearRightLevel = 0
+            }
         } catch let err as CheryError {
             outcome = CommandOutcome(succeeded: false, message: CarService.message(for: err))
         } catch {

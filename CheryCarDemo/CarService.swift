@@ -979,11 +979,12 @@ final class CarService: ObservableObject {
     }
 
     private func apply(_ result: CommandResult, to ticket: CommandTicket) {
-        receipts[ticket.identityKey] = Self.describe(result)
+        let description = Self.describe(result)
+        receipts[ticket.identityKey] = description
         if result.status == "success" || result.status == "failed" {
             notice = result.status == "success"
-                ? .info("\(ticket.action)：执行成功")
-                : .error("\(ticket.action)：车辆返回失败，请查看指令记录")
+                ? .info("\(ticket.ownerTitle)：执行成功")
+                : .error("\(ticket.ownerTitle)：\(description)")
         }
     }
 

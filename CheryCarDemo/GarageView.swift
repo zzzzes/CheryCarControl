@@ -98,13 +98,16 @@ struct GarageCarCard: View {
 extension CommandTicket {
     var ownerTitle: String {
         switch action {
-        case "lock", "unlock": return "车门锁"
-        case "engine", "start_engine", "stop_engine": return "发动机"
+        case "lock": return "锁车"
+        case "unlock": return "解锁"
+        case "engine_start", "start_engine": return "远程启动"
+        case "engine_stop", "stop_engine": return "远程熄火"
+        case "engine": return "发动机"
         case "air": return "空调与除霜"
         case "find_car": return "寻车"
-        case "window": return "车窗"
+        case "window", "window_open", "window_close", "window_vent": return "车窗"
         case "sunroof": return "天窗"
-        case "tailgate": return "尾门"
+        case "tailgate", "tailgate_open", "tailgate_close": return "尾门"
         case "frunk_control": return "前备箱"
         case "seat": return "座椅"
         case "steering_wheel_control": return "方向盘加热"
