@@ -10,6 +10,7 @@ struct CheryCarDemoApp: App {
         let service = CarService()
         _service = StateObject(wrappedValue: service)
         registerBackgroundRefresh(service: service)
+        CarSceneView.warmUpSharedTextures()
     }
 
     var body: some Scene {
@@ -19,7 +20,15 @@ struct CheryCarDemoApp: App {
                 .tint(Theme.accent)
                 .onOpenURL { service.open($0) }
                 .onChange(of: scenePhase) { phase in
-                    if phase == .background { service.scheduleBackgroundRefresh() }
+                    switch phase {
+                    case .background:
+                        service.scheduleBackgroundRefresh()
+                    case .active:
+                        // 回前台时按需刷新车况（内部 90 秒节流），避免只靠下拉刷新。
+                        Task { await service.refreshIfStale() }
+                    default:
+                        break
+                    }
                 }
         }
     }
@@ -32,8 +41,8 @@ struct CheryCarDemoApp: App {
                 return
             }
             let work = Task { @MainActor in
-                await service.refreshAll()
-                refresh.setTaskCompleted(success: true)
+                let ok = await service.performBackgroundRefresh()
+                refresh.setTaskCompleted(success: ok)
             }
             refresh.expirationHandler = {
                 work.cancel()
@@ -45,10 +54,32 @@ struct CheryCarDemoApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var service: CarService
+    @AppStorage("appThemeMode") private var themeMode: String = "system"
+    @AppStorage(SplashStyle.storageKey) private var splashStyleRaw: String = SplashStyle.arrizo8.rawValue
     @State private var showSplash = !CommandLine.arguments.contains("-nosplash")
+
+    private var effectiveSplashStyle: SplashStyle {
+        SplashStyle.launchOverride() ?? SplashStyle(rawValue: splashStyleRaw) ?? .arrizo8
+    }
+
+    private var preferredScheme: ColorScheme? {
+        switch themeMode {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
 
     var body: some View {
         ZStack {
+            // App 一启动就在底层隐藏预热 WebGL 3D 车模：开屏动画播放的 ~2.2 秒内完成 24MB 模型解码与着色器编译，
+            // 开屏退场瞬间 0ms 直接无缝开进屏幕中央，不再出现加载进度条或等待动画。
+            ShowroomPrewarmHost()
+                .frame(width: 393, height: 274)
+                .opacity(0.02)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
             Group {
                 switch service.phase {
                 case .starting:
@@ -63,12 +94,12 @@ struct RootView: View {
                 case .loggedOut:
                     LoginView()
                 case .loggedIn:
-                    MainTabView()
+                    MainTabView(stageReady: !showSplash)
                 }
             }
 
             if showSplash {
-                CherySplashView {
+                CherySplashView(style: effectiveSplashStyle) {
                     withAnimation(.easeOut(duration: 0.35)) {
                         showSplash = false
                     }
@@ -77,12 +108,15 @@ struct RootView: View {
                 .zIndex(10)
             }
         }
+        .preferredColorScheme(preferredScheme)
+        // 未登录阶段的提示条（登录页/恢复中）；登录后由 MainTabView 在悬浮底栏上方统一承载。
+        // 这样导航栈页面（车辆/我的）不会被顶部提示条盖住自定义大标题。
         .overlay(alignment: .bottom) {
-            if !showSplash, let notice = service.notice {
+            if !showSplash, service.phase != .loggedIn, let notice = service.notice {
                 NoticeBar(notice: notice)
                     .allowsHitTesting(false)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 76)
+                    .padding(.bottom, 34)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }

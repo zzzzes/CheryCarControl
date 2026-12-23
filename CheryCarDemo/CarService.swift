@@ -1,5 +1,6 @@
 import BackgroundTasks
 import Foundation
+import LocalAuthentication
 import CheryVehicleSDK
 import WidgetKit
 
@@ -11,6 +12,16 @@ extension CommandTicket {
 struct CommandOutcome: Equatable {
     let succeeded: Bool
     let message: String
+}
+
+/// DTSP 行程记录三个只读查询的结果；服务端原始 JSON 原样保留，单位不做推测。
+struct TripRecordData: Equatable {
+    var settings: JSON?
+    var summary: JSON?
+    var detail: JSON?
+    var settingsError: String?
+    var summaryError: String?
+    var detailError: String?
 }
 
 struct Car: Identifiable, Equatable, Hashable {
@@ -60,10 +71,36 @@ struct Car: Identifiable, Equatable, Hashable {
         guard vin.count == 17 else { return nil }
         self.raw = json
         self.vin = vin
-        let name = json["vehicleName"].text
-        self.name = name.isEmpty ? "我的奇瑞" : name
+        self.name = Self.friendlyName(from: json)
         self.plate = json["plateNumber"].text
         self.platform = json["platform"].text
+    }
+
+    /// 优先使用中文车系/昵称；若奇瑞云端仅返回工厂代号（如 `M1E_SQRF4J16C_730DHB_...`），
+    /// 自动映射为可读中文车型名（保留原始字段在 `raw["vehicleName"]` 供诊断查看）。
+    private static func friendlyName(from json: JSON) -> String {
+        let rawName = json["vehicleName"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let upperRaw = rawName.uppercased()
+
+        // 先尝试云端可能附带的中文昵称/车系名
+        for key in ["nickName", "carName", "seriesName", "vehicleSeriesName", "modelName"] {
+            let candidate = json[key].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !candidate.isEmpty, candidate.range(of: #"[\u4e00-\u9fff]"#, options: .regularExpression) != nil {
+                return candidate
+            }
+        }
+
+        if VehicleVisualStore.isArrizo8(rawName) && rawName.range(of: #"[\u4e00-\u9fff]"#, options: .regularExpression) == nil {
+            if upperRaw.contains("F4J16") || upperRaw.contains("1.6T") {
+                return "艾瑞泽 8 1.6T"
+            }
+            if upperRaw.contains("F4J20") || upperRaw.contains("2.0T") {
+                return "艾瑞泽 8 2.0T"
+            }
+            return "艾瑞泽 8"
+        }
+
+        return rawName.isEmpty ? "我的奇瑞" : rawName
     }
 }
 
@@ -93,23 +130,46 @@ final class CarService: ObservableObject {
     @Published private(set) var healths: [String: JSON] = [:]
     @Published private(set) var permissionsMap: [String: JSON] = [:]
     @Published private(set) var featuresMap: [String: JSON] = [:]
+    @Published private(set) var tripRecords: [String: TripRecordData] = [:]
     @Published private(set) var snapshots: [String: CarSnapshot]
+    @Published private(set) var customNames: [String: String] = [:]
     @Published private(set) var pending: [CommandTicket] = []
     @Published private(set) var receipts: [String: String] = [:]
     @Published private(set) var busyAction: String?
     @Published var notice: Notice? { didSet { scheduleNoticeClear() } }
     @Published private(set) var demo = false
     @Published var deepLink: Car?
+    @Published private(set) var lastRefreshFailed: [String: Bool] = [:]
+    @Published private(set) var hasControlCredential = false
 
     private var demoStates: [String: [String: JSON]] = [:]
     private var demoSeq = 0
     private var noticeToken = UUID()
+    private var lastAutoRefresh: Date?
+    private var pendingDeepLinkID: String?
+    private var restoreTask: Task<Void, Never>?
 
     /// 唯一 CheryClient 实例，所有真实网络调用串行化。
     let client: CheryClient
     private let sessionAccount = "session"
 
     static let backgroundTaskID = "com.example.CheryCarDemo.refresh"
+
+    /// SDK 审计白名单内的 12 条 NTSP 只读查询路由（均不下发车控指令）。
+    static let ntspReadRoutes: [(path: String, label: String)] = [
+        ("/asd/v1/rt/data", "实时车况 (rt/data)"),
+        ("/asd/v1/vehicle/location", "车辆位置 (location)"),
+        ("/asd/v1/vehicle/charge", "充电状态与计划 (charge)"),
+        ("/asd/v1/vehicle/inspection", "车况体检 (inspection)"),
+        ("/asd/v1/vehicle/drive/record/last", "最近行程摘要 (drive/last)"),
+        ("/asd/v1/vehicle/drive/record/last/detail", "最近行程详情 (drive/last/detail)"),
+        ("/asd/v1/vehicle/drive/record/state", "行程记录开关 (drive/state)"),
+        ("/asd/v1/vehicle/drive/record", "行程记录列表 (drive/record)"),
+        ("/asd/v1/vehicle/drive/record/day", "按日行程汇总 (drive/day)"),
+        ("/asd/v1/vehicle/travel", "出行信息 (travel)"),
+        ("/asd/v1/vehicle/theft", "防盗告警 (theft)"),
+        ("/asd/v1/baseData/vehicle/permissions", "权限清单 (permissions)"),
+    ]
 
     init() {
         do {
@@ -125,7 +185,7 @@ final class CarService: ObservableObject {
         if CommandLine.arguments.contains("-demo") {
             startDemo(openFirst: CommandLine.arguments.contains("-detail"))
         } else {
-            Task { await restore() }
+            restoreTask = Task { await restore() }
         }
     }
 
@@ -185,6 +245,7 @@ final class CarService: ObservableObject {
             try await client.importSession(session)
             phase = .loggedIn
             await loadCars()
+            consumePendingDeepLinkIfReady()
         } catch {
             phase = .loggedOut
         }
@@ -196,24 +257,82 @@ final class CarService: ObservableObject {
         try KeychainStore.save(data, account: sessionAccount)
     }
 
+    /// 令牌在 SDK 内部自动刷新或换票后同步回写 Keychain，防止冷启动重复换票或丢登录态。
+    private func persistSessionQuietly() async {
+        guard !demo, phase == .loggedIn else { return }
+        try? await persistSession()
+    }
+
     func logout() {
         forceLogout(reason: "已清除本机会话", level: .info)
     }
 
     private func forceLogout(reason: String, level: Notice.Level) {
+        let wasDemo = demo
         demo = false
         deepLink = nil
+        pendingDeepLinkID = nil
         demoStates = [:]
-        KeychainStore.delete(account: sessionAccount)
-        Task { try? await client.clearSession() }
+        lastAutoRefresh = nil
+        lastRefreshFailed = [:]
+        hasControlCredential = false
+        if !wasDemo {
+            KeychainStore.delete(account: sessionAccount)
+            Task { try? await client.clearSession() }
+        } else {
+            // 退出演示模式时清空所有演示票据，并恢复真实的共享快照缓存
+            pending.removeAll { $0.seq.hasPrefix("DEMO-") }
+            receipts = receipts.filter { !$0.key.contains("|DEMO-") }
+            snapshots = SnapshotStore.load()
+        }
         cars = []
         states = [:]
         stateTimes = [:]
         healths = [:]
         permissionsMap = [:]
         featuresMap = [:]
+        tripRecords = [:]
         phase = .loggedOut
         notice = Notice(level: level, text: reason)
+    }
+
+    /// 设置仅保存在内存中的车控安全密码（`x-Rc-Pwd`），绝不落盘或写入 Keychain。
+    func setControlCredential(_ value: String) async {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if demo {
+            hasControlCredential = !trimmed.isEmpty
+            notice = .info(trimmed.isEmpty ? "已清空演示车控密码" : "已设置内存态车控密码（仅本次会话有效）")
+            return
+        }
+        do {
+            try await client.setControlCredential(trimmed)
+            hasControlCredential = !trimmed.isEmpty
+            notice = .info(trimmed.isEmpty ? "已清空内存态车控密码" : "已设置内存态车控密码（不落盘）")
+        } catch {
+            notice = .error(Self.errorText(error))
+        }
+    }
+
+    /// NTSP 只读查询路由（SDK `Routes.read`），仅拉取原始车况/配置 JSON，不下发车控指令。
+    func queryNtspRead(car: Car, path: String) async -> Result<JSON, Error> {
+        if demo {
+            return .success(state(for: car))
+        }
+        guard car.platform == "0" else {
+            return .failure(CheryError.unsupported)
+        }
+        guard busyAction == nil else {
+            return .failure(CheryError.busy)
+        }
+        busyAction = "只读查询"
+        defer { busyAction = nil }
+        do {
+            let value = try await client.query(path: path, vin: car.vin)
+            await persistSessionQuietly()
+            return .success(value)
+        } catch {
+            return .failure(error)
+        }
     }
 
     // MARK: - 登录
@@ -271,17 +390,67 @@ final class CarService: ObservableObject {
         for car in cars { await refreshAll(for: car) }
     }
 
+    /// 从后台回到前台时按需刷新（默认 90 秒节流），避免每次切前台都打满接口，
+    /// 也让长时间挂后台后回来的车况不至于过旧（与哈基瑞回前台刷新车况的思路一致）。
+    func refreshIfStale(minimumInterval: TimeInterval = 90) async {
+        guard phase == .loggedIn, !demo, !cars.isEmpty, busyAction == nil else { return }
+        if let lastAutoRefresh, Date().timeIntervalSince(lastAutoRefresh) < minimumInterval { return }
+        lastAutoRefresh = Date()
+        await refreshAll()
+    }
+
     func loadState(for car: Car) async {
         if demo {
             let current = demoStates[car.vin] ?? DemoData.initialState(for: car)
             demoStates[car.vin] = current
+            lastRefreshFailed[car.vin] = false
             applyState(.object(current), for: car)
             return
         }
-        await perform("刷新车况") {
+        let succeeded = await perform("刷新车况") {
             let value = try await self.client.state(vin: car.vin)
             guard value.object != nil else { throw CheryError.protocolError }
+            self.lastRefreshFailed[car.vin] = false
             self.applyState(value, for: car)
+            await self.persistSessionQuietly()
+        }
+        if !succeeded {
+            lastRefreshFailed[car.vin] = true
+        }
+    }
+
+    func displayName(for car: Car) -> String {
+        if let cached = customNames[car.vin], !cached.isEmpty { return cached }
+        if let saved = VehicleVisualStore.loadCustomName(for: car.vin) { return saved }
+        return car.name
+    }
+
+    func hasCustomName(for car: Car) -> Bool {
+        if let cached = customNames[car.vin], !cached.isEmpty { return true }
+        return VehicleVisualStore.loadCustomName(for: car.vin) != nil
+    }
+
+    func setCustomName(_ name: String, for car: Car) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        VehicleVisualStore.saveCustomName(trimmed, for: car.vin)
+        if trimmed.isEmpty {
+            customNames.removeValue(forKey: car.vin)
+        } else {
+            customNames[car.vin] = trimmed
+        }
+        let resolved = displayName(for: car)
+        if var snap = snapshots[car.snapshotID] {
+            snap.name = resolved
+            if demo {
+                snapshots[car.snapshotID] = snap
+            } else {
+                if let merged = try? SnapshotStore.merge(snap) {
+                    snapshots = merged
+                } else {
+                    snapshots[car.snapshotID] = snap
+                }
+                WidgetBridge.reload()
+            }
         }
     }
 
@@ -291,7 +460,19 @@ final class CarService: ObservableObject {
         stateTimes[car.vin] = now
         let normalizedHealth = (try? VehicleHealth.normalize(value, protocolName: car.protocolName)) ?? .null
         healths[car.vin] = normalizedHealth
-        let snapshot = CarSnapshot.make(car: car, state: value, health: normalizedHealth, fetchedAt: now, demo: demo)
+        let snapshot = CarSnapshot.make(
+            car: car,
+            displayName: displayName(for: car),
+            state: value,
+            health: normalizedHealth,
+            fetchedAt: now,
+            demo: demo
+        )
+        if demo {
+            // 演示模式严格隔离：绝不写入 App Group 共享 snapshots.json，避免覆盖真实车辆桌面小组件。
+            snapshots[car.snapshotID] = snapshot
+            return
+        }
         do {
             snapshots = try SnapshotStore.merge(snapshot)
             WidgetBridge.reload()
@@ -312,6 +493,7 @@ final class CarService: ObservableObject {
             let perms = try await self.client.permissions(vin: car.vin)
             self.permissionsMap[car.vin] = perms
             self.featuresMap[car.vin] = Self.parseFeatures(for: car, permissions: perms)
+            await self.persistSessionQuietly()
         }
     }
 
@@ -322,17 +504,78 @@ final class CarService: ObservableObject {
         return VehicleCapabilities.stspControls(permissions)
     }
 
+    // MARK: - 行程记录（SDK 仅支持 DTSP / platform=1）
+
+    /// 只读查询：记录设置 + 最近行程摘要 + 最近行程详情。失败按区块保留错误与已有数据。
+    func loadTripRecord(for car: Car) async {
+        guard phase == .loggedIn else { return }
+        if demo {
+            if car.platform == "1" {
+                tripRecords[car.vin] = DemoData.tripRecord()
+            } else {
+                let message = "SDK 的行程记录接口仅支持 DTSP（平台 1）车辆，当前是 \(car.platformName)"
+                tripRecords[car.vin] = TripRecordData(settingsError: message, summaryError: message, detailError: message)
+            }
+            return
+        }
+        guard car.platform == "1" else {
+            let message = "SDK 的行程记录接口仅支持 DTSP（平台 1）车辆，当前是 \(car.platformName)"
+            tripRecords[car.vin] = TripRecordData(settingsError: message, summaryError: message, detailError: message)
+            return
+        }
+        guard busyAction == nil else { notice = .warn("上一个操作还没结束"); return }
+        busyAction = "读取行程记录"
+        defer { busyAction = nil }
+        var data = TripRecordData()
+        do { data.settings = try await client.tripRecordState(vin: car.vin) }
+        catch { data.settingsError = Self.errorText(error) }
+        do { data.summary = try await client.lastTrip(vin: car.vin) }
+        catch { data.summaryError = Self.errorText(error) }
+        do { data.detail = try await client.lastTripDetail(vin: car.vin) }
+        catch { data.detailError = Self.errorText(error) }
+        tripRecords[car.vin] = data
+    }
+
+    private static func errorText(_ error: Error) -> String {
+        if let stsp = error as? STSPError {
+            let detail = stsp.serverMessage.isEmpty ? stsp.extMessage : stsp.serverMessage
+            return detail.isEmpty ? "STSP 服务拒绝（\(stsp.code)）" : "STSP 服务拒绝（\(stsp.code)）：\(detail)"
+        }
+        if let chery = error as? CheryError { return message(for: chery) }
+        return error.localizedDescription
+    }
+
     // MARK: - 深链（小组件 → 车辆）
 
     func open(_ url: URL) {
         guard url.scheme == "cherycar", url.host == "car" else { return }
         let id = url.pathComponents.dropFirst().first ?? ""
-        guard phase == .loggedIn else { notice = .info("请先登录后再从小组件打开车辆"); return }
+        guard !id.isEmpty else { return }
+        if phase == .starting {
+            // 冷启动恢复登录态尚未结束时暂存目标车辆 ID，恢复完成后自动跳转
+            pendingDeepLinkID = id
+            return
+        }
+        guard phase == .loggedIn else {
+            pendingDeepLinkID = id
+            notice = .info("请先登录后再从小组件打开车辆")
+            return
+        }
         guard let car = cars.first(where: { $0.snapshotID == id }) else {
             notice = .warn("小组件指向的车辆不在当前账号下")
             return
         }
         deepLink = car
+    }
+
+    private func consumePendingDeepLinkIfReady() {
+        guard phase == .loggedIn, let id = pendingDeepLinkID else { return }
+        pendingDeepLinkID = nil
+        if let car = cars.first(where: { $0.snapshotID == id }) {
+            deepLink = car
+        } else {
+            notice = .warn("小组件指向的车辆不在当前账号下")
+        }
     }
 
     // MARK: - 后台刷新（给小组件续命）
@@ -343,6 +586,19 @@ final class CarService: ObservableObject {
         request.earliestBeginDate = Date(timeIntervalSinceNow: 30 * 60)
         do { try BGTaskScheduler.shared.submit(request) }
         catch { /* 模拟器不支持 BGTaskScheduler，真机按系统策略调度。 */ }
+    }
+
+    /// 后台刷新专用入口：等待登录态恢复，仅刷新车况快照并准确返回结果，避免多拉权限与空跑。
+    func performBackgroundRefresh() async -> Bool {
+        if let task = restoreTask { await task.value }
+        guard !demo, phase == .loggedIn, !cars.isEmpty else { return false }
+        var anySuccess = false
+        for car in cars {
+            await loadState(for: car)
+            if lastRefreshFailed[car.vin] == false { anySuccess = true }
+        }
+        scheduleBackgroundRefresh()
+        return anySuccess
     }
 
     // MARK: - 车控
@@ -386,6 +642,15 @@ final class CarService: ObservableObject {
         }
     }
 
+    /// STSP 开发版高级功能（26 项）。参数先经 SDK 的 `STSPFeatures.command` 离线校验，
+    /// 再由 `submitSTSPFeature` 提交并等待回执；仅 STSP 车辆可用。
+    @discardableResult
+    func sendSTSPFeature(car: Car, feature: String, label: String, params: [String: JSON]) async -> CommandOutcome {
+        await submit(label, actionKey: "stsp_feature_\(feature)", params: params, car: car) {
+            try await self.client.submitSTSPFeature(vin: car.vin, feature: feature, parameters: params)
+        }
+    }
+
     @discardableResult
     private func submit(
         _ label: String,
@@ -404,8 +669,12 @@ final class CarService: ObservableObject {
         }
         busyAction = label
         var outcome = CommandOutcome(succeeded: false, message: "已提交")
+        let platformInt = Int(car.platform) ?? 0
         do {
             let ticket = try await operation()
+            // 同步将 DTSP/STSP 返回的真实 seq/sendId 回写磁盘并替换空 seq 占位记录，防止强杀丢失回执单号。
+            try? TicketStore.shared.replacePlaceholder(with: ticket)
+            pending.removeAll { $0.seq.isEmpty && $0.platform == ticket.platform && $0.vin == ticket.vin }
             upsert(ticket)
             notice = .info("\(label)已受理，正在等待回执…")
             let result = try await self.client.waitForCommand(ticket, timeout: 45, interval: 3)
@@ -413,17 +682,37 @@ final class CarService: ObservableObject {
             let ok = result.status == "success"
             outcome = CommandOutcome(succeeded: ok, message: Self.describe(result))
             if ok { Haptics.success() } else { Haptics.failure() }
+            await persistSessionQuietly()
+        } catch let error as STSPError {
+            TicketStore.shared.removePlaceholders(platform: platformInt, vin: car.vin)
+            pending.removeAll { $0.seq.isEmpty && $0.platform == platformInt && $0.vin == car.vin }
+            let msg = Self.errorText(error)
+            notice = .error(msg)
+            outcome = CommandOutcome(succeeded: false, message: msg)
+            Haptics.failure()
         } catch let error as CheryError {
+            switch error {
+            case .uncertain, .timeout:
+                break
+            default:
+                TicketStore.shared.removePlaceholders(platform: platformInt, vin: car.vin)
+                pending.removeAll { $0.seq.isEmpty && $0.platform == platformInt && $0.vin == car.vin }
+            }
             handle(error)
             outcome = CommandOutcome(succeeded: false, message: Self.message(for: error))
             Haptics.failure()
         } catch {
-            notice = .error(error.localizedDescription)
-            outcome = CommandOutcome(succeeded: false, message: error.localizedDescription)
+            TicketStore.shared.removePlaceholders(platform: platformInt, vin: car.vin)
+            pending.removeAll { $0.seq.isEmpty && $0.platform == platformInt && $0.vin == car.vin }
+            let msg = Self.errorText(error)
+            notice = .error(msg)
+            outcome = CommandOutcome(succeeded: false, message: msg)
             Haptics.failure()
         }
         busyAction = nil
-        await refreshStateQuietly(car)
+        if phase == .loggedIn {
+            await refreshStateQuietly(car)
+        }
         return outcome
     }
 
@@ -519,9 +808,14 @@ final class CarService: ObservableObject {
         switch result.status {
         case "success": return "执行成功"
         case "failed":
-            return result.message.isEmpty
+            let reasonTexts = result.reasons.compactMap { item -> String? in
+                let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : text
+            }
+            let detail = !result.message.isEmpty ? result.message : reasonTexts.joined(separator: "；")
+            return detail.isEmpty
                 ? "车辆返回失败（\(result.result)）"
-                : "车辆返回失败：\(result.message)"
+                : "车辆返回失败：\(detail)"
         case "intermediate": return "执行中，稍后在指令记录里查询"
         default: return "已受理，等待中"
         }
@@ -561,20 +855,112 @@ final class CarService: ObservableObject {
 
     // MARK: - 通用执行包装
 
-    private func perform(_ label: String, _ body: @escaping () async throws -> Void) async {
-        guard busyAction == nil else { notice = .warn("上一个操作还没结束"); return }
+    @discardableResult
+    private func perform(_ label: String, _ body: @escaping () async throws -> Void) async -> Bool {
+        guard busyAction == nil else { notice = .warn("上一个操作还没结束"); return false }
         busyAction = label
         defer { busyAction = nil }
-        do { try await body() }
-        catch let error as CheryError { handle(error) }
-        catch { notice = .error(error.localizedDescription) }
+        do {
+            try await body()
+            return true
+        }
+        catch let error as STSPError {
+            notice = .error(Self.errorText(error))
+            return false
+        }
+        catch let error as CheryError {
+            handle(error)
+            return false
+        }
+        catch {
+            notice = .error(Self.errorText(error))
+            return false
+        }
+    }
+}
+
+// MARK: - 危险动作的本机身份验证（对应哈基瑞的指纹/车控密码门）
+
+/// 解锁、开车窗、开尾门/前备箱、开天窗、远程启动/熄火这些危险动作，
+/// 在二次确认之后再用 Face ID / Touch ID / 锁屏密码验证一次机主身份。
+/// 设备没有设置任何系统认证时退回普通二次确认，不阻断功能。
+enum UserAuth {
+    @MainActor
+    static func verify(reason: String) async -> Bool {
+        let context = LAContext()
+        context.localizedCancelTitle = "取消"
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            return true
+        }
+        return await withCheckedContinuation { continuation in
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+    }
+}
+
+/// 协议目录里的「危险动作」判定：只对真正会改变车辆物理状态/动力的指令要求身份验证。
+enum ControlSafety {
+    private static func value(_ key: String, in params: [String: JSON]) -> String? {
+        switch params[key] {
+        case .string(let text)?: return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .number(let number)?:
+            return number == number.rounded() ? String(Int(number)) : String(number)
+        default: return nil
+        }
+    }
+
+    /// STSP 开发版功能里的危险动作：四门开启、整车/PHEV 上下电、远程启动。
+    static func isDangerousSTSPFeature(_ feature: String, params: [String: JSON]) -> Bool {
+        switch feature {
+        case "remote_start", "vehicle_power", "phev_power":
+            return true
+        case "power_doors":
+            return ["left_front", "right_front", "left_rear", "right_rear"].contains {
+                value($0, in: params) == "1"
+            }
+        default:
+            return false
+        }
+    }
+
+    static func isDangerous(action: String, params: [String: JSON]) -> Bool {
+        func value(_ key: String) -> String? {
+            switch params[key] {
+            case .string(let text)?: return text.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .number(let number)?:
+                return number == number.rounded() ? String(Int(number)) : String(number)
+            default: return nil
+            }
+        }
+
+        switch action {
+        case "lock":
+            return value("lockType") == "1" // 1 = 解锁
+        case "window":
+            let openValues: Set<String> = ["1", "2", "3", "4"]
+            if let control = value("controlType") { return openValues.contains(control) }
+            return ["lfType", "rfType", "lbType", "rbType"].contains {
+                openValues.contains(value($0) ?? "0")
+            }
+        case "sunroof":
+            return (value("controlType") ?? "0") != "0" // 0 = 关闭
+        case "tailgate", "front_trunk_control", "frunk_control":
+            return value("controlType") == "1" // 1 = 打开
+        case "engine", "vehicle_start_control", "vehicle_temp_start":
+            return true
+        default:
+            return false
+        }
     }
 }
 
 // MARK: - 快照构造（把 SDK 的 JSON 压成小组件能读的最小结构）
 
 extension CarSnapshot {
-    static func make(car: Car, state: JSON, health: JSON, fetchedAt: Date, demo: Bool) -> CarSnapshot {
+    static func make(car: Car, displayName: String? = nil, state: JSON, health: JSON, fetchedAt: Date, demo: Bool) -> CarSnapshot {
         func number(_ key: String) -> Double? {
             switch state[key] {
             case .string(let s): return Double(s.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -607,7 +993,7 @@ extension CarSnapshot {
 
         return CarSnapshot(
             id: car.snapshotID,
-            name: car.name,
+            name: displayName ?? car.name,
             plate: car.maskedPlate,
             platform: car.platform,
             locked: flag("doorLock", on: "0", off: "1"),

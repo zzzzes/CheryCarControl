@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -16,24 +16,27 @@
 		1A0000000000000000000029 /* ControlCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000018 /* ControlCatalogView.swift */; };
 		1A000000000000000000002A /* DemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000019 /* DemoData.swift */; };
 		1A000000000000000000002B /* CarScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A000000000000000000001A /* CarScreen.swift */; };
-		1A00000000000000000000B6 /* CarSceneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C6 /* CarSceneView.swift */; };
-		1A00000000000000000000B7 /* VehicleVisualStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C7 /* VehicleVisualStore.swift */; };
-		1A00000000000000000000B8 /* VehicleStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C8 /* VehicleStageView.swift */; };
-		1A00000000000000000000B9 /* CherySplashView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C9 /* CherySplashView.swift */; };
-		1A00000000000000000000B2 /* HotspotSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C2 /* HotspotSheet.swift */; };
-		1A00000000000000000000B3 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C3 /* Cards.swift */; };
-		1A00000000000000000000B4 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C4 /* Haptics.swift */; };
 		1A000000000000000000002C /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000A1 /* Theme.swift */; };
 		1A000000000000000000002D /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000A2 /* Components.swift */; };
 		1A000000000000000000002E /* CarSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000A3 /* CarSnapshot.swift */; };
 		1A000000000000000000002F /* WidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000A4 /* WidgetViews.swift */; };
 		1A0000000000000000000031 /* CheryVehicleSDK in Frameworks */ = {isa = PBXBuildFile; productRef = 1A0000000000000000000055 /* CheryVehicleSDK */; };
+		1A0000000000000000000035 /* CarStatusWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000045 /* CarStatusWidget.swift */; };
 		1A0000000000000000000039 /* CheryCarWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000006 /* CheryCarWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersPerUniqueExecutableFile, ); }; };
 		1A000000000000000000003C /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000A1 /* Theme.swift */; };
 		1A000000000000000000003D /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000A2 /* Components.swift */; };
 		1A000000000000000000003E /* CarSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000A3 /* CarSnapshot.swift */; };
 		1A000000000000000000003F /* WidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000A4 /* WidgetViews.swift */; };
-		1A0000000000000000000035 /* CarStatusWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A0000000000000000000045 /* CarStatusWidget.swift */; };
+		1A00000000000000000000B2 /* HotspotSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C2 /* HotspotSheet.swift */; };
+		1A00000000000000000000B3 /* Cards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C3 /* Cards.swift */; };
+		1A00000000000000000000B4 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C4 /* Haptics.swift */; };
+		1A00000000000000000000B6 /* CarSceneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C6 /* CarSceneView.swift */; };
+		1A00000000000000000000B7 /* VehicleVisualStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C7 /* VehicleVisualStore.swift */; };
+		1A00000000000000000000B8 /* VehicleStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C8 /* VehicleStageView.swift */; };
+		1A00000000000000000000B9 /* CherySplashView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000C9 /* CherySplashView.swift */; };
+		1A00000000000000000000E2 /* arrizo8.usdz in Resources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000E1 /* arrizo8.usdz */; };
+		1A00000000000000000000E4 /* ShowroomWeb in Resources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000E3 /* ShowroomWeb */; };
+		1A00000000000000000000E6 /* BLEKeyScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A00000000000000000000E5 /* BLEKeyScanner.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -72,22 +75,26 @@
 		1A0000000000000000000018 /* ControlCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlCatalogView.swift; sourceTree = "<group>"; };
 		1A0000000000000000000019 /* DemoData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoData.swift; sourceTree = "<group>"; };
 		1A000000000000000000001A /* CarScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarScreen.swift; sourceTree = "<group>"; };
-		1A00000000000000000000C6 /* CarSceneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarSceneView.swift; sourceTree = "<group>"; };
-		1A00000000000000000000C7 /* VehicleVisualStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleVisualStore.swift; sourceTree = "<group>"; };
-		1A00000000000000000000C8 /* VehicleStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleStageView.swift; sourceTree = "<group>"; };
-		1A00000000000000000000C9 /* CherySplashView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CherySplashView.swift; sourceTree = "<group>"; };
-		1A00000000000000000000C2 /* HotspotSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotspotSheet.swift; sourceTree = "<group>"; };
-		1A00000000000000000000C3 /* Cards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cards.swift; sourceTree = "<group>"; };
-		1A00000000000000000000C4 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
 		1A000000000000000000001B /* CheryCarDemo.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CheryCarDemo.entitlements; sourceTree = "<group>"; };
 		1A000000000000000000001C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1A0000000000000000000045 /* CarStatusWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarStatusWidget.swift; sourceTree = "<group>"; };
+		1A0000000000000000000046 /* CheryCarWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CheryCarWidget.entitlements; sourceTree = "<group>"; };
+		1A0000000000000000000047 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A00000000000000000000A1 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		1A00000000000000000000A2 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		1A00000000000000000000A3 /* CarSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarSnapshot.swift; sourceTree = "<group>"; };
 		1A00000000000000000000A4 /* WidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetViews.swift; sourceTree = "<group>"; };
-		1A0000000000000000000045 /* CarStatusWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarStatusWidget.swift; sourceTree = "<group>"; };
-		1A0000000000000000000046 /* CheryCarWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CheryCarWidget.entitlements; sourceTree = "<group>"; };
-		1A0000000000000000000047 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1A00000000000000000000C2 /* HotspotSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotspotSheet.swift; sourceTree = "<group>"; };
+		1A00000000000000000000C3 /* Cards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cards.swift; sourceTree = "<group>"; };
+		1A00000000000000000000C4 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
+		1A00000000000000000000C6 /* CarSceneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarSceneView.swift; sourceTree = "<group>"; };
+		1A00000000000000000000C7 /* VehicleVisualStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleVisualStore.swift; sourceTree = "<group>"; };
+		1A00000000000000000000C8 /* VehicleStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VehicleStageView.swift; sourceTree = "<group>"; };
+		1A00000000000000000000C9 /* CherySplashView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CherySplashView.swift; sourceTree = "<group>"; };
+		1A00000000000000000000E1 /* arrizo8.usdz */ = {isa = PBXFileReference; lastKnownFileType = file; path = arrizo8.usdz; sourceTree = "<group>"; };
+		1A00000000000000000000E3 /* ShowroomWeb */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ShowroomWeb; sourceTree = "<group>"; };
+		1A00000000000000000000E5 /* BLEKeyScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BLEKeyScanner.swift; sourceTree = "<group>"; };
+		1A00000000000000000000E7 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -112,6 +119,7 @@
 		1A0000000000000000000002 = {
 			isa = PBXGroup;
 			children = (
+				1A00000000000000000000E7 /* Signing.xcconfig */,
 				1A0000000000000000000003 /* CheryCarDemo */,
 				1A0000000000000000000033 /* Shared */,
 				1A0000000000000000000034 /* CheryCarWidget */,
@@ -134,6 +142,9 @@
 				1A00000000000000000000C7 /* VehicleVisualStore.swift */,
 				1A00000000000000000000C8 /* VehicleStageView.swift */,
 				1A00000000000000000000C9 /* CherySplashView.swift */,
+				1A00000000000000000000E5 /* BLEKeyScanner.swift */,
+				1A00000000000000000000E1 /* arrizo8.usdz */,
+				1A00000000000000000000E3 /* ShowroomWeb */,
 				1A00000000000000000000C2 /* HotspotSheet.swift */,
 				1A00000000000000000000C3 /* Cards.swift */,
 				1A00000000000000000000C4 /* Haptics.swift */,
@@ -142,6 +153,15 @@
 				1A000000000000000000001B /* CheryCarDemo.entitlements */,
 			);
 			path = CheryCarDemo;
+			sourceTree = "<group>";
+		};
+		1A0000000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1A0000000000000000000005 /* CheryCarDemo.app */,
+				1A0000000000000000000006 /* CheryCarWidget.appex */,
+			);
+			name = Products;
 			sourceTree = "<group>";
 		};
 		1A0000000000000000000033 /* Shared */ = {
@@ -163,15 +183,6 @@
 				1A0000000000000000000046 /* CheryCarWidget.entitlements */,
 			);
 			path = CheryCarWidget;
-			sourceTree = "<group>";
-		};
-		1A0000000000000000000004 /* Products */ = {
-			isa = PBXGroup;
-			children = (
-				1A0000000000000000000005 /* CheryCarDemo.app */,
-				1A0000000000000000000006 /* CheryCarWidget.appex */,
-			);
-			name = Products;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -263,6 +274,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1A00000000000000000000E2 /* arrizo8.usdz in Resources */,
+				1A00000000000000000000E4 /* ShowroomWeb in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -292,6 +305,7 @@
 				1A00000000000000000000B7 /* VehicleVisualStore.swift in Sources */,
 				1A00000000000000000000B8 /* VehicleStageView.swift in Sources */,
 				1A00000000000000000000B9 /* CherySplashView.swift in Sources */,
+				1A00000000000000000000E6 /* BLEKeyScanner.swift in Sources */,
 				1A00000000000000000000B2 /* HotspotSheet.swift in Sources */,
 				1A00000000000000000000B3 /* Cards.swift in Sources */,
 				1A00000000000000000000B4 /* Haptics.swift in Sources */,
@@ -379,15 +393,20 @@
 		};
 		1A0000000000000000000083 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1A00000000000000000000E7 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CODE_SIGN_ENTITLEMENTS = CheryCarDemo/CheryCarDemo.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "$(LOCAL_DEVELOPMENT_TEAM)";
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = CheryCarDemo/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = CheryCarDemo;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "用于近场扫描奇瑞车辆蓝牙数字钥匙广播，以便核验车辆蓝牙模块并在后续支持蓝牙解锁与落锁。";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "用于在解锁、开车窗、开尾门/前备箱、开天窗、远程启动或熄火前验证机主身份。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -398,7 +417,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.CheryCarDemo;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID_PREFIX).CheryCarDemo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -408,15 +427,20 @@
 		};
 		1A0000000000000000000084 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1A00000000000000000000E7 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CODE_SIGN_ENTITLEMENTS = CheryCarDemo/CheryCarDemo.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "$(LOCAL_DEVELOPMENT_TEAM)";
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = CheryCarDemo/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = CheryCarDemo;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "用于近场扫描奇瑞车辆蓝牙数字钥匙广播，以便核验车辆蓝牙模块并在后续支持蓝牙解锁与落锁。";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "用于在解锁、开车窗、开尾门/前备箱、开天窗、远程启动或熄火前验证机主身份。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -427,7 +451,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.CheryCarDemo;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID_PREFIX).CheryCarDemo";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -437,11 +461,13 @@
 		};
 		1A0000000000000000000085 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1A00000000000000000000E7 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = CheryCarWidget/CheryCarWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "$(LOCAL_DEVELOPMENT_TEAM)";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = CheryCarWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = CheryCarWidget;
@@ -452,7 +478,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.CheryCarDemo.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID_PREFIX).CheryCarDemo.widget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -463,11 +489,13 @@
 		};
 		1A0000000000000000000086 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1A00000000000000000000E7 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = CheryCarWidget/CheryCarWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "$(LOCAL_DEVELOPMENT_TEAM)";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = CheryCarWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = CheryCarWidget;
@@ -478,7 +506,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.CheryCarDemo.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID_PREFIX).CheryCarDemo.widget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;

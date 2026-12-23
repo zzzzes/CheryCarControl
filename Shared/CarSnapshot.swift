@@ -73,7 +73,14 @@ struct CarSnapshot: Codable, Equatable, Identifiable, Sendable {
 
     var batteryText: String { batteryPercent.map { Self.trim($0) + "%" } ?? "—" }
     var fuelText: String { fuelPercent.map { Self.trim($0) + "%" } ?? "—" }
-    var odometerText: String { odometerKm.map { Self.trim($0) } ?? "—" }
+    var odometerText: String {
+        guard let odometerKm else { return "—" }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 0
+        let formatted = formatter.string(from: NSNumber(value: odometerKm)) ?? Self.trim(odometerKm)
+        return "\(formatted) km"
+    }
 
     var fetchedAgo: String {
         let elapsed = Date().timeIntervalSince(fetchedAt)

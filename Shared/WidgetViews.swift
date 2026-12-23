@@ -54,10 +54,20 @@ struct WidgetSmallView: View {
                 Spacer(minLength: 0)
             }
 
-            Text(snapshot.updatedLabel)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                if snapshot.demo {
+                    Text("DEMO")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.tint(.warn))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Theme.tint(.warn).opacity(0.14), in: Capsule())
+                }
+                Text(snapshot.fetchedAt, style: .relative)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
@@ -119,10 +129,20 @@ struct WidgetMediumView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text(snapshot.updatedLabel)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if snapshot.demo {
+                        Text("DEMO")
+                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Theme.tint(.warn))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Theme.tint(.warn).opacity(0.14), in: Capsule())
+                    }
+                    Text(snapshot.fetchedAt, style: .relative)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: 126, maxHeight: .infinity, alignment: .leading)
 

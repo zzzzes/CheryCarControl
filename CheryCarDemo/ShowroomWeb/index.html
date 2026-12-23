@@ -1,0 +1,1321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f7f5">
+  <title>艾瑞泽 8 · 3D 看车</title>
+  <style>
+    :root {
+      --ink: #15171b;
+      --muted: rgba(21, 23, 27, .56);
+      --faint: rgba(21, 23, 27, .36);
+      --line: rgba(21, 23, 27, .10);
+      --dock: rgba(255, 255, 255, .80);
+      --shadow: 0 22px 60px rgba(20, 24, 34, .12), 0 2px 8px rgba(20, 24, 34, .05);
+      --safe-top: max(22px, env(safe-area-inset-top));
+      --safe-bottom: max(22px, env(safe-area-inset-bottom));
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #f6f6f4;
+    }
+
+    body {
+      position: fixed;
+      inset: 0;
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    button { font: inherit; color: inherit; }
+
+    #app {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background:
+        radial-gradient(120% 86% at 50% 38%, #ffffff 0%, #fcfcfa 46%, #f3f3f1 100%);
+    }
+
+    model-viewer {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      outline: none;
+      --poster-color: transparent;
+      --progress-bar-height: 0px;
+      --progress-bar-color: transparent;
+      --progress-mask: transparent;
+      touch-action: none;
+    }
+
+    /* ── 顶栏：与 App 内 3D 看车保持同一套极简标题 ───────────── */
+    .topbar {
+      position: absolute;
+      z-index: 5;
+      top: 0;
+      left: 0;
+      right: 0;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 18px;
+      padding: var(--safe-top) clamp(20px, 4vw, 40px) 0;
+      pointer-events: none;
+    }
+
+    .title-block {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .model-name {
+      font-size: clamp(18px, 2.3vw, 22px);
+      font-weight: 680;
+      letter-spacing: .005em;
+      line-height: 1.1;
+    }
+
+    .subtitle {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      font-size: 11.5px;
+      line-height: 1.2;
+      letter-spacing: .02em;
+      color: var(--muted);
+    }
+
+    .subtitle .dot {
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: rgba(21, 23, 27, .28);
+    }
+
+    #paintLabel { color: var(--ink); font-weight: 600; }
+
+    /* ── 底部颜色坞 ───────────────────────────────────────── */
+    .dock-wrap {
+      position: absolute;
+      z-index: 6;
+      left: 50%;
+      bottom: var(--safe-bottom);
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+      max-width: calc(100vw - 24px);
+    }
+
+    .dock {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      max-width: 100%;
+      padding: 11px 14px 11px 18px;
+      background: var(--dock);
+      border: 1px solid rgba(21, 23, 27, .08);
+      border-radius: 999px;
+      box-shadow: var(--shadow);
+      -webkit-backdrop-filter: blur(26px) saturate(1.5);
+      backdrop-filter: blur(26px) saturate(1.5);
+    }
+
+    .swatches {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .paint {
+      appearance: none;
+      border: 0;
+      padding: 0;
+      display: grid;
+      place-items: center;
+      background: none;
+      cursor: pointer;
+    }
+
+    .paint .chip {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08), 0 2px 6px rgba(0, 0, 0, .13);
+      transition: transform .24s cubic-bezier(.2, .85, .25, 1), box-shadow .24s ease;
+    }
+
+    .paint:hover .chip { transform: scale(1.1); }
+
+    .paint[aria-pressed="true"] .chip {
+      transform: scale(1.15);
+      box-shadow:
+        inset 0 0 0 1px rgba(0, 0, 0, .07),
+        0 0 0 2px #fff,
+        0 0 0 3.5px var(--ink),
+        0 4px 12px rgba(0, 0, 0, .18);
+    }
+
+    .divider {
+      width: 1px;
+      height: 24px;
+      background: rgba(21, 23, 27, .11);
+      flex: none;
+    }
+
+    .tools {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .tool {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 999px;
+      cursor: pointer;
+      color: var(--muted);
+      transition: background .2s ease, color .2s ease;
+    }
+
+    .tool:hover { background: rgba(21, 23, 27, .055); color: var(--ink); }
+    .tool[aria-pressed="true"] { color: var(--ink); background: rgba(21, 23, 27, .075); }
+    .tool svg { flex: none; }
+    .tool span { display: none; }
+
+    /* 独立网页版保留一行很淡的模型署名；App 内由「换车模」弹窗承担署名。 */
+    .web-credit {
+      position: absolute;
+      z-index: 4;
+      left: clamp(20px, 4vw, 40px);
+      bottom: max(22px, env(safe-area-inset-bottom));
+      font-size: 10px;
+      line-height: 1;
+      letter-spacing: .02em;
+      color: rgba(21, 23, 27, .30);
+      pointer-events: none;
+    }
+
+    body.embedded .web-credit { display: none; }
+
+    /* ── 主屏展台嵌入模式（透明底直接呈现 3D 车模，无独立顶栏与底坞）─── */
+    body.stage,
+    body.stage #app {
+      background: transparent !important;
+    }
+
+    body.stage .topbar,
+    body.stage .dock-wrap,
+    body.stage .web-credit,
+    body.stage #loader {
+      display: none !important;
+    }
+
+    /* ── 俯视胎压模式：四枚对称极简卡片排布于车轮外侧，无任何穿车斜线 ─── */
+    .tyre-anchor {
+      width: 1px;
+      height: 1px;
+      pointer-events: none;
+      opacity: 0;
+    }
+
+    #tyreOverlay {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      pointer-events: none;
+      overflow: hidden;
+      opacity: 1;
+      transition: opacity .26s ease;
+    }
+
+    #tyreOverlay.hidden { opacity: 0; }
+
+    .tyre-card {
+      position: absolute;
+      top: 0;
+      left: 0;
+      display: flex;
+      align-items: center;
+      gap: 0;
+      will-change: transform, opacity;
+      transition: opacity .22s ease;
+    }
+
+    .tyre-card.side-left { flex-direction: row; }
+    .tyre-card.side-right { flex-direction: row-reverse; }
+
+    .tyre-card .body {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 84px;
+      padding: 5.5px 9px;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, .86);
+      border: 1px solid rgba(21, 23, 27, .10);
+      color: #15171b;
+      box-shadow: 0 6px 18px rgba(15, 20, 30, .10);
+      -webkit-backdrop-filter: blur(14px) saturate(1.4);
+      backdrop-filter: blur(14px) saturate(1.4);
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    body.dark .tyre-card .body {
+      background: rgba(16, 23, 38, .78);
+      border-color: rgba(255, 255, 255, .13);
+      color: #f4f7fb;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, .34);
+    }
+
+    .tyre-card.warn .body {
+      background: rgba(168, 26, 34, .88) !important;
+      border-color: rgba(255, 132, 128, .58) !important;
+      color: #ffffff !important;
+      box-shadow: 0 6px 22px rgba(220, 38, 38, .36);
+    }
+
+    /* 面向车轮内侧的极细状态强调竖条 */
+    .tyre-card .body::after {
+      content: "";
+      position: absolute;
+      top: 7px;
+      bottom: 7px;
+      width: 2.5px;
+      border-radius: 2px;
+      background: #4ea1ff;
+    }
+
+    .tyre-card.side-left .body::after { right: 0; }
+    .tyre-card.side-right .body::after { left: 0; }
+    .tyre-card.warn .body::after { background: #ff8a86; }
+
+    .tyre-card.side-left .body { padding-right: 12px; align-items: flex-end; text-align: right; }
+    .tyre-card.side-right .body { padding-left: 12px; align-items: flex-start; text-align: left; }
+
+    /* 仅 16px 极短纯水平微光短线指向紧邻车轮，绝不穿越车身与玻璃 */
+    .tyre-card .tick {
+      width: 16px;
+      height: 1.5px;
+      flex: none;
+      opacity: .75;
+    }
+
+    .tyre-card.side-left .tick {
+      background: linear-gradient(90deg, rgba(78, 161, 255, .15), rgba(78, 161, 255, .85));
+    }
+
+    .tyre-card.side-right .tick {
+      background: linear-gradient(270deg, rgba(78, 161, 255, .15), rgba(78, 161, 255, .85));
+    }
+
+    .tyre-card.warn.side-left .tick {
+      background: linear-gradient(90deg, rgba(255, 102, 98, .20), rgba(255, 102, 98, .95));
+    }
+
+    .tyre-card.warn.side-right .tick {
+      background: linear-gradient(270deg, rgba(255, 102, 98, .20), rgba(255, 102, 98, .95));
+    }
+
+    .tyre-card .hub-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      flex: none;
+      background: #4ea1ff;
+      box-shadow: 0 0 0 2.5px rgba(78, 161, 255, .24);
+    }
+
+    .tyre-card.warn .hub-dot {
+      background: #ff5b57;
+      box-shadow: 0 0 0 3px rgba(255, 91, 87, .34), 0 0 10px rgba(255, 91, 87, .85);
+    }
+
+    .tyre-card .meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1.1;
+      opacity: .70;
+    }
+
+    .tyre-card.warn .meta { opacity: .94; }
+
+    .tyre-card .warn-tag {
+      font-size: 8.5px;
+      font-weight: 700;
+      padding: 1px 4.5px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, .22);
+      color: #fff;
+    }
+
+    .tyre-card .val {
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -.015em;
+    }
+
+    .tyre-card .unit {
+      font-size: 9.5px;
+      font-weight: 500;
+      opacity: .72;
+      margin-left: 2px;
+    }
+
+    /* 车辆驶入时的极淡车头迎宾地光（深/浅色自适应） */
+    #arrivalGlow {
+      position: absolute;
+      z-index: 0;
+      left: 50%;
+      top: 64%;
+      width: 78%;
+      height: 46%;
+      transform: translate(-50%, -50%) scale(0.72);
+      border-radius: 50%;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(ellipse at 36% 52%, rgba(168, 212, 255, .36) 0%, rgba(92, 162, 255, .14) 38%, transparent 72%);
+      filter: blur(12px);
+      transition: opacity .45s ease, transform .95s cubic-bezier(.16, 1, .3, 1);
+    }
+
+    body.light #arrivalGlow {
+      background: radial-gradient(ellipse at 36% 52%, rgba(58, 122, 240, .16) 0%, rgba(92, 162, 255, .06) 42%, transparent 72%);
+    }
+
+    #arrivalGlow.active {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1.06);
+    }
+
+    /* ── 加载态 ───────────────────────────────────────────── */
+    #loader {
+      position: absolute;
+      z-index: 20;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #f7f7f5;
+      transition: opacity .7s ease, visibility .7s ease;
+    }
+
+    #loader.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+
+    #loader .loader-name {
+      font-size: 12px;
+      font-weight: 750;
+      letter-spacing: .32em;
+      color: rgba(21, 23, 27, .48);
+      padding-left: .32em;
+    }
+
+    #loader .bar {
+      width: 156px;
+      height: 2px;
+      overflow: hidden;
+      border-radius: 2px;
+      background: rgba(21, 23, 27, .10);
+    }
+
+    #loader .bar i {
+      display: block;
+      width: 0%;
+      height: 100%;
+      border-radius: inherit;
+      background: #1b1d21;
+      transition: width .25s ease;
+    }
+
+    #loader .loader-hint {
+      font-size: 11px;
+      letter-spacing: .04em;
+      color: rgba(21, 23, 27, .38);
+    }
+
+    /* ── 嵌入式（iOS App 内 WKWebView）───────────────────── */
+    .close-btn { display: none; }
+
+    body.embedded .topbar {
+      padding-top: max(14px, env(safe-area-inset-top));
+      padding-left: max(18px, env(safe-area-inset-left));
+      padding-right: max(18px, env(safe-area-inset-right));
+    }
+
+    body.embedded .model-name { font-size: 18px; }
+    body.embedded .dock-wrap { bottom: max(14px, env(safe-area-inset-bottom)); }
+    body.embedded .dock { padding: 10px 12px; gap: 12px; }
+    body.embedded .close-btn { display: grid; }
+
+    .close-btn {
+      appearance: none;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      border: 1px solid rgba(21, 23, 27, .08);
+      border-radius: 50%;
+      background: rgba(255, 255, 255, .78);
+      box-shadow: 0 6px 18px rgba(20, 24, 34, .10);
+      cursor: pointer;
+      pointer-events: auto;
+      -webkit-backdrop-filter: blur(18px);
+      backdrop-filter: blur(18px);
+    }
+
+    .close-btn:hover { background: #fff; }
+    .close-btn svg { display: block; }
+
+    @media (max-width: 700px) {
+      .topbar { padding-top: max(16px, env(safe-area-inset-top)); }
+      .dock-wrap { bottom: max(26px, env(safe-area-inset-bottom)); }
+      .dock { padding: 9px 11px; gap: 10px; }
+      .swatches { gap: 10px; }
+      .divider { height: 22px; }
+      .web-credit { display: none; }
+    }
+
+    @media (max-width: 460px) {
+      .model-name { font-size: 17px; }
+    }
+
+    /* 手机横屏：把车放到最大的同时保留底栏呼吸感 */
+    @media (max-height: 520px) {
+      .topbar { padding-top: 14px; }
+      .dock-wrap { bottom: 12px; }
+      .dock { padding: 8px 12px; }
+      .paint .chip { width: 20px; height: 20px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="arrivalGlow" aria-hidden="true"></div>
+    <model-viewer
+      id="car"
+      src="./arrizo8.glb"
+      alt="2024 款艾瑞泽 8 1.6T 智版 3D 车模，钻石银车漆、黑色内饰"
+      camera-controls
+      disable-pan
+      touch-action="none"
+      interaction-prompt="none"
+      environment-image="neutral"
+      tone-mapping="neutral"
+      exposure="1.02"
+      shadow-intensity="1"
+      shadow-softness="1"
+      camera-orbit="32deg 78deg auto"
+      min-camera-orbit="auto 58deg 0.045m"
+      max-camera-orbit="auto 97deg 1.2m"
+      field-of-view="30deg"
+      min-field-of-view="16deg"
+      max-field-of-view="46deg"
+      auto-rotate-delay="1500"
+      rotation-per-second="5deg"
+      interpolation-decay="140"
+      loading="eager"
+      reveal="auto">
+      <div class="tyre-anchor" slot="hotspot-fl" data-position="0.0091m 0.0034m 0.01455m" data-normal="1 0 0"></div>
+      <div class="tyre-anchor" slot="hotspot-fr" data-position="-0.0091m 0.0034m 0.01455m" data-normal="-1 0 0"></div>
+      <div class="tyre-anchor" slot="hotspot-rl" data-position="0.0091m 0.0034m -0.01315m" data-normal="1 0 0"></div>
+      <div class="tyre-anchor" slot="hotspot-rr" data-position="-0.0091m 0.0034m -0.01315m" data-normal="-1 0 0"></div>
+    </model-viewer>
+
+    <div id="tyreOverlay" class="hidden" aria-hidden="true">
+      <div id="tyreCards"></div>
+    </div>
+
+    <header class="topbar">
+      <div class="title-block">
+        <span class="model-name">艾瑞泽 8</span>
+        <div class="subtitle">
+          <span>2024款 1.6T 智</span>
+          <span class="dot" aria-hidden="true"></span>
+          <span id="paintLabel">钻石银</span>
+          <span class="dot" aria-hidden="true"></span>
+          <span>黑色内饰</span>
+        </div>
+      </div>
+      <button class="close-btn" id="closeBtn" type="button" aria-label="关闭 3D 看车">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+          <path d="M2.2 2.2L11.8 11.8M11.8 2.2L2.2 11.8" stroke="#15171b" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </header>
+
+    <div class="dock-wrap">
+      <div class="dock" role="toolbar" aria-label="3D 看车控制">
+        <div class="swatches" id="swatches" role="group" aria-label="车身颜色"></div>
+        <span class="divider" aria-hidden="true"></span>
+        <div class="tools">
+          <button class="tool" id="rotateBtn" type="button" aria-pressed="false" aria-label="自动旋转" title="开启自动旋转">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.2 5.8A5.6 5.6 0 1 0 13.4 9.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+              <path d="M13.4 2.7V6.1H10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>自动旋转</span>
+          </button>
+          <button class="tool" id="resetBtn" type="button" aria-label="复位视角" title="复位视角">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 8a5 5 0 1 1 1.6 3.7" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
+              <path d="M3 4.3V8h3.7" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>复位</span>
+          </button>
+          <button class="tool" id="fullBtn" type="button" title="全屏" aria-label="全屏">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M6 2.5H2.5V6M10 2.5h3.5V6M6 13.5H2.5V10M10 13.5h3.5V10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="web-credit">车模：Ddiaz Design · Sketchfab · CC BY-NC-SA 4.0</div>
+
+    <div id="loader" role="status" aria-live="polite">
+      <div class="loader-name">ARRIZO 8</div>
+      <div class="bar"><i id="loaderBar"></i></div>
+      <div class="loader-hint" id="loaderHint">正在布置白棚展厅…</div>
+    </div>
+  </div>
+
+  <script type="module" src="./model-viewer.min.js"></script>
+  <script>
+    (() => {
+      const params = new URLSearchParams(location.search);
+      const car = document.getElementById('car');
+      const loader = document.getElementById('loader');
+      const loaderBar = document.getElementById('loaderBar');
+      const loaderHint = document.getElementById('loaderHint');
+      const swatches = document.getElementById('swatches');
+      const paintLabel = document.getElementById('paintLabel');
+      const rotateBtn = document.getElementById('rotateBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const fullBtn = document.getElementById('fullBtn');
+      const closeBtn = document.getElementById('closeBtn');
+      const stageMode = params.get('mode') === 'stage';
+      const waitArrival = params.get('waitArrival') === '1';
+      const arrivalGlow = document.getElementById('arrivalGlow');
+      const embedded = stageMode || params.get('embedded') === '1' || !!window.webkit?.messageHandlers?.showroom;
+      if (embedded) document.body.classList.add('embedded');
+      if (embedded) fullBtn.style.display = 'none';
+      if (stageMode) {
+        document.documentElement.style.background = 'transparent';
+        document.body.classList.add('stage');
+        loaderHint.textContent = '加载 3D 实车模型…';
+        if (waitArrival) {
+          car.style.opacity = '0';
+          car.style.transition = 'none';
+        }
+      }
+
+      function applyStageTheme(theme) {
+        if (!stageMode) return;
+        const dark = theme === 'dark';
+        document.body.classList.toggle('dark', dark);
+        document.body.classList.toggle('light', !dark);
+        car.setAttribute('exposure', dark ? '1.22' : '1.04');
+        car.setAttribute('shadow-intensity', dark ? '1.35' : '1.0');
+        car.setAttribute('shadow-softness', dark ? '0.92' : '1.0');
+        if (typeof scheduleTyreLayout === 'function') scheduleTyreLayout();
+      }
+      window.setStageTheme = applyStageTheme;
+
+      const tyreOverlay = document.getElementById('tyreOverlay');
+      const tyreCards = document.getElementById('tyreCards');
+      const HOTSPOT_SLOTS = ['hotspot-fl', 'hotspot-fr', 'hotspot-rl', 'hotspot-rr'];
+      let currentTyres = [];
+      let showTyreBadges = false;
+      let arrivalAnimating = false;
+      let cameraGlideRaf = 0;
+      let pendingDriveIn = false;
+      let driveInRaf = 0;
+      let layoutRaf = 0;
+      const activePointers = new Set();
+      let userPinched = false;
+      let adjustingOrbit = false;
+
+      function escapeHtml(text) {
+        return String(text ?? '').replace(/[&<>"']/g, (ch) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+      }
+
+      function rebuildTyreCards() {
+        if (!tyreCards) return;
+        tyreCards.replaceChildren();
+        currentTyres.forEach((item, idx) => {
+          // 顺序固定为 [0: 左前, 1: 右前, 2: 左后, 3: 右后]
+          const isLeft = idx === 0 || idx === 2;
+          const card = document.createElement('div');
+          card.className = 'tyre-card ' + (isLeft ? 'side-left' : 'side-right') + (item.warning ? ' warn' : '');
+          card.dataset.idx = String(idx);
+          const tempHtml = item.temp ? `<span>${escapeHtml(item.temp)}</span>` : '';
+          const warnTag = item.warning ? `<span class="warn-tag">${escapeHtml(item.warnText || '异常')}</span>` : '';
+          const unitHtml = item.unit ? `<span class="unit">${escapeHtml(item.unit)}</span>` : '';
+          card.innerHTML =
+            `<div class="body">` +
+              `<div class="meta">${isLeft ? `${warnTag}${tempHtml}<span>${escapeHtml(item.label || '')}</span>` : `<span>${escapeHtml(item.label || '')}</span>${tempHtml}${warnTag}`}</div>` +
+              `<div class="val">${escapeHtml(item.pressure || '—')}${unitHtml}</div>` +
+            `</div>` +
+            `<span class="tick" aria-hidden="true"></span>` +
+            `<span class="hub-dot" aria-hidden="true"></span>`;
+          tyreCards.appendChild(card);
+        });
+      }
+
+      function setTyres(list, visible) {
+        const nextList = Array.isArray(list) ? list.slice(0, 4) : [];
+        const nextVisible = !!visible && nextList.length > 0;
+        const modeChanged = nextVisible !== showTyreBadges;
+        currentTyres = nextList;
+        showTyreBadges = nextVisible;
+        if (!tyreOverlay || !tyreCards) return;
+
+        if (!showTyreBadges) {
+          tyreOverlay.classList.add('hidden');
+          if (modeChanged && stageMode && loaded && !arrivalAnimating) {
+            glideToHeroExterior();
+          }
+          return;
+        }
+
+        rebuildTyreCards();
+        if (stageMode && loaded) {
+          if (arrivalAnimating) cancelDriveIn(false);
+          if (modeChanged) {
+            glideToOverheadTyres();
+          } else {
+            tyreOverlay.classList.remove('hidden');
+            scheduleTyreLayout();
+          }
+        }
+      }
+      window.setTyres = setTyres;
+
+      function scheduleTyreLayout() {
+        if (!stageMode || !showTyreBadges || arrivalAnimating || cameraGlideRaf || !tyreOverlay || !tyreCards) return;
+        if (layoutRaf) return;
+        layoutRaf = requestAnimationFrame(() => {
+          layoutRaf = 0;
+          layoutTyreBadges();
+        });
+      }
+
+      function layoutTyreBadges() {
+        if (!stageMode || !showTyreBadges || arrivalAnimating || !tyreOverlay || !tyreCards) return;
+        const rect = car.getBoundingClientRect();
+        const w = rect.width;
+        const h = rect.height;
+        if (w < 60 || h < 60) return;
+
+        // 对称俯视布局：左前/左后紧贴车身左侧，右前/右后紧贴车身右侧，与真实车轮纵坐标严格对齐
+        const cards = tyreCards.querySelectorAll('.tyre-card');
+        const fallbackPts = [
+          { x: w * 0.39, y: h * 0.29 }, // FL 左前
+          { x: w * 0.61, y: h * 0.29 }, // FR 右前
+          { x: w * 0.39, y: h * 0.72 }, // RL 左后
+          { x: w * 0.61, y: h * 0.72 }, // RR 右后
+        ];
+
+        const gapToWheel = 8;
+        const minEdge = 10;
+        const topSafe = 12;
+        const bottomLeftSafe = h - 14;
+        const bottomRightSafe = h - 42; // 留出右下角「返回 3D」胶囊空间
+
+        for (let i = 0; i < currentTyres.length; i++) {
+          const card = cards[i];
+          if (!card) continue;
+          const isLeft = i === 0 || i === 2;
+          const isFront = i === 0 || i === 1;
+          let px = fallbackPts[i].x;
+          let py = fallbackPts[i].y;
+
+          if (typeof car.queryHotspot === 'function') {
+            const hs = car.queryHotspot(HOTSPOT_SLOTS[i]);
+            if (hs && hs.canvasPosition && Number.isFinite(hs.canvasPosition.x) && Number.isFinite(hs.canvasPosition.y)) {
+              px = hs.canvasPosition.x;
+              py = hs.canvasPosition.y;
+            }
+          }
+
+          const cw = card.offsetWidth || 112;
+          const ch = card.offsetHeight || 44;
+
+          // 水平紧贴车轮外侧，并确保绝不压到车体中线或超出屏幕左右边距
+          let cx;
+          if (isLeft) {
+            const wheelEdge = Math.min(px - gapToWheel, w * 0.375);
+            cx = Math.max(minEdge, wheelEdge - cw);
+          } else {
+            const wheelEdge = Math.max(px + gapToWheel, w * 0.625);
+            cx = Math.min(w - minEdge - cw, wheelEdge);
+          }
+
+          // 纵坐标跟随车轮并限制上下分区避免前后卡碰撞
+          let cy = py - ch * 0.5;
+          if (isFront) {
+            cy = Math.max(topSafe, Math.min(h * 0.44 - ch, cy));
+          } else {
+            const maxBottom = isLeft ? (bottomLeftSafe - ch) : (bottomRightSafe - ch);
+            cy = Math.max(h * 0.54, Math.min(maxBottom, cy));
+          }
+
+          card.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0)`;
+          card.style.opacity = '1';
+        }
+      }
+
+      // 计算当前姿态下保证 3D 车模上下左右均不被展台边缘截断的最小安全视距
+      function safeExteriorRadius(thetaRad, phiRad) {
+        const rect = car.getBoundingClientRect();
+        const aspect = (rect.width > 40 && rect.height > 40) ? (rect.width / rect.height) : 1.42;
+        const tanHalfFov = Math.tan(12 * Math.PI / 180); // field-of-view = 24deg
+        const sinP = Math.sin(phiRad);
+        const cosP = Math.abs(Math.cos(phiRad));
+        const cosT = Math.abs(Math.cos(thetaRad));
+        const sinT = Math.abs(Math.sin(thetaRad));
+
+        // 车辆尺寸：长 0.04753m，宽 0.02099m，高 0.01495m
+        const projH = 0.01495 * sinP + (0.04753 * cosT + 0.02099 * sinT) * cosP;
+        const projW = 0.04753 * sinT + 0.02099 * cosT;
+        const needH = projH / (2 * 0.78 * tanHalfFov);
+        const needW = projW / (2 * 0.84 * tanHalfFov * aspect);
+        return Math.min(0.175, Math.max(0.089, needH, needW));
+      }
+
+      function enforceFramingOnOrbit() {
+        if (!stageMode || !loaded || arrivalAnimating || cameraGlideRaf || adjustingOrbit || userPinched) return;
+        if (activePointers.size >= 2 || typeof car.getCameraOrbit !== 'function') return;
+        const orbit = car.getCameraOrbit();
+        if (!orbit || !Number.isFinite(orbit.radius)) return;
+        // 用户已经双指拉近进座舱看内饰时不干预
+        if (orbit.radius < 0.072) return;
+
+        const safeR = safeExteriorRadius(orbit.theta, orbit.phi);
+        const diff = safeR - orbit.radius;
+        // 抬头俯视时自动顺滑拉远防上下截断；回落到 3/4 视角时顺滑回到大气近机位
+        if (diff > 0.0025 || (!showTyreBadges && diff < -0.004 && orbit.radius > 0.091)) {
+          const nextR = orbit.radius + diff * (diff > 0 ? 0.42 : 0.24);
+          const thetaDeg = orbit.theta * 180 / Math.PI;
+          const phiDeg = orbit.phi * 180 / Math.PI;
+          adjustingOrbit = true;
+          car.cameraOrbit = `${thetaDeg.toFixed(2)}deg ${phiDeg.toFixed(2)}deg ${nextR.toFixed(4)}m`;
+          if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+          adjustingOrbit = false;
+        }
+      }
+
+      car.addEventListener('camera-change', () => {
+        enforceFramingOnOrbit();
+        scheduleTyreLayout();
+      });
+      window.addEventListener('resize', () => {
+        enforceFramingOnOrbit();
+        scheduleTyreLayout();
+      });
+
+      // 使用线性 RGB（glTF 材质工作色彩空间），与 App 内 SceneKit 版本使用同一套调色。
+      const PAINTS = [
+        { id: 'pearl_white',     name: '珠光白', chip: '#eef0f2', color: [0.80, 0.81, 0.82], metallic: 0.18, roughness: 0.24 },
+        { id: 'glacier_silver',  name: '钻石银', chip: '#9fa1a3', color: [0.36, 0.365, 0.37], metallic: 0.40, roughness: 0.38 },
+        { id: 'aurora_blue',     name: '极光蓝', chip: '#2f5bb5', color: [0.035, 0.13, 0.37], metallic: 0.55, roughness: 0.28 },
+        { id: 'emerald_green',   name: '苍岭绿', chip: '#2e6a60', color: [0.035, 0.14, 0.12], metallic: 0.50, roughness: 0.30 },
+        { id: 'obsidian_black',  name: '曜石黑', chip: '#24262b', color: [0.012, 0.014, 0.018], metallic: 0.50, roughness: 0.20 }
+      ];
+
+      const paintName = params.get('paint');
+      let currentPaint = PAINTS.find(p => p.id === paintName) || PAINTS[1];
+
+      const notify = (message) => {
+        try {
+          window.webkit?.messageHandlers?.showroom?.postMessage(message);
+        } catch (_) {}
+      };
+
+      const initialOrbit = params.get('orbit') || (stageMode ? '35deg 79deg 0.089m' : '32deg 78deg auto');
+      const initialFov = stageMode ? '24deg' : '30deg';
+      const HERO_TARGET_Y = 0.0074;
+      const HERO_TARGET_Z = 0.00015;
+
+      function setTaillightBoost(factor) {
+        const model = car.model;
+        if (!model) return;
+        for (const material of model.materials) {
+          if (material.name === 'RED_Plas' && typeof material.setEmissiveFactor === 'function') {
+            material.setEmissiveFactor([0.716 * factor, 0.014 * factor, 0.014 * factor]);
+          }
+        }
+      }
+
+      function stageOffscreenForArrival() {
+        arrivalAnimating = true;
+        if (tyreOverlay) tyreOverlay.classList.add('hidden');
+        car.style.opacity = '0';
+        car.cameraTarget = `0m ${HERO_TARGET_Y}m 0.048m`;
+        car.cameraOrbit = '43deg 78deg 0.104m';
+        car.fieldOfView = initialFov;
+        if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+      }
+
+      function cancelDriveIn(snapToHero = false) {
+        if (driveInRaf) {
+          cancelAnimationFrame(driveInRaf);
+          driveInRaf = 0;
+        }
+        arrivalAnimating = false;
+        car.style.opacity = '1';
+        setTaillightBoost(1.0);
+        if (arrivalGlow) arrivalGlow.classList.remove('active');
+        if (snapToHero) {
+          car.cameraTarget = 'auto auto auto';
+          car.cameraOrbit = initialOrbit;
+          car.fieldOfView = initialFov;
+          if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+        }
+        scheduleTyreLayout();
+      }
+
+      // 打开 App 后的真实 3D 驶入动画：车辆沿车头方向(+Z)从右侧立刻入画平滑驶入屏幕正中，
+      // 伴随渐进式刹车减速、极轻微悬架沉稳回弹与迎宾地光，停稳后渐显四轮胎压标。
+      function playDriveIn() {
+        if (!stageMode) return;
+        if (!car.model) {
+          pendingDriveIn = true;
+          return;
+        }
+        pendingDriveIn = false;
+        if (showTyreBadges) {
+          arrivalAnimating = false;
+          car.style.opacity = '1';
+          glideToOverheadTyres();
+          return;
+        }
+        if (driveInRaf) cancelAnimationFrame(driveInRaf);
+
+        const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduceMotion) {
+          cancelDriveIn(true);
+          return;
+        }
+
+        arrivalAnimating = true;
+        if (tyreOverlay) tyreOverlay.classList.add('hidden');
+        if (arrivalGlow) arrivalGlow.classList.add('active');
+
+        const duration = 1080;
+        const startZ = 0.048;
+        const startTheta = 43;
+        const endTheta = 35;
+        const startPhi = 78;
+        const endPhi = 79;
+        const startRadius = 0.104;
+        const endRadius = 0.089;
+        const t0 = performance.now();
+
+        const step = (now) => {
+          const raw = Math.min(1, (now - t0) / duration);
+          // 四次方缓出制动曲线：高速平顺入画、末段像真车松刹车一样丝滑停稳
+          const ease = 1 - Math.pow(1 - raw, 4);
+          const camEase = 1 - Math.pow(1 - raw, 3);
+
+          // 停稳前最后 26% 模拟极轻微悬架沉稳回弹
+          const settle = raw > 0.74
+            ? Math.sin(((raw - 0.74) / 0.26) * Math.PI) * 0.00022
+            : 0;
+          const z = startZ + (HERO_TARGET_Z - startZ) * ease;
+          const y = HERO_TARGET_Y + settle;
+          const theta = startTheta + (endTheta - startTheta) * camEase;
+          const phi = startPhi + (endPhi - startPhi) * camEase;
+          const radius = startRadius + (endRadius - startRadius) * camEase;
+
+          // 第 1 帧就让车头可见，彻底消除空白等待感
+          car.style.opacity = String(Math.min(1, 0.28 + (raw / 0.10) * 0.72));
+          car.cameraTarget = `0m ${y.toFixed(5)}m ${z.toFixed(5)}m`;
+          car.cameraOrbit = `${theta.toFixed(2)}deg ${phi.toFixed(2)}deg ${radius.toFixed(4)}m`;
+          car.fieldOfView = initialFov;
+          if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+
+          // 刹车停稳瞬间尾灯短暂迎宾提亮
+          if (raw > 0.62 && raw < 0.94) {
+            const pulse = Math.sin(((raw - 0.62) / 0.32) * Math.PI);
+            setTaillightBoost(1.0 + 0.55 * pulse);
+          } else {
+            setTaillightBoost(1.0);
+          }
+
+          if (raw < 1) {
+            driveInRaf = requestAnimationFrame(step);
+          } else {
+            driveInRaf = 0;
+            arrivalAnimating = false;
+            car.style.opacity = '1';
+            setTaillightBoost(1.0);
+            car.cameraTarget = 'auto auto auto';
+            car.cameraOrbit = initialOrbit;
+            car.fieldOfView = initialFov;
+            if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+            setTimeout(() => { if (arrivalGlow) arrivalGlow.classList.remove('active'); }, 300);
+            scheduleTyreLayout();
+          }
+        };
+
+        driveInRaf = requestAnimationFrame(step);
+      }
+      window.playDriveIn = playDriveIn;
+      window.showParkedHero = () => cancelDriveIn(true);
+      window.refreshStageLayout = () => {
+        if (!arrivalAnimating) {
+          car.style.opacity = '1';
+          scheduleTyreLayout();
+        }
+      };
+
+      // 丝滑相机滑轨插值（进入/退出俯视胎压模式，自动取最短旋转角）
+      function glideCamera({ toTheta, toPhi, toRadius, toTargetZ, duration = 640, revealTyresAt = null }) {
+        if (cameraGlideRaf) {
+          cancelAnimationFrame(cameraGlideRaf);
+          cameraGlideRaf = 0;
+        }
+        const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduceMotion || typeof car.getCameraOrbit !== 'function') {
+          car.cameraTarget = `0m ${HERO_TARGET_Y}m ${toTargetZ}m`;
+          car.cameraOrbit = `${toTheta}deg ${toPhi}deg ${toRadius}m`;
+          car.fieldOfView = initialFov;
+          if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+          if (revealTyresAt !== null && showTyreBadges && tyreOverlay) {
+            tyreOverlay.classList.remove('hidden');
+            layoutTyreBadges();
+          }
+          return;
+        }
+
+        const cur = car.getCameraOrbit();
+        const curTgt = car.getCameraTarget ? car.getCameraTarget() : { x: 0, y: HERO_TARGET_Y, z: HERO_TARGET_Z };
+        const startTheta = cur.theta * 180 / Math.PI;
+        const startPhi = cur.phi * 180 / Math.PI;
+        const startRadius = cur.radius;
+        const startX = Number.isFinite(curTgt.x) ? curTgt.x : 0;
+        const startY = Number.isFinite(curTgt.y) ? curTgt.y : HERO_TARGET_Y;
+        const startZ = Number.isFinite(curTgt.z) ? curTgt.z : HERO_TARGET_Z;
+
+        // 归一化角度差至 [-180, 180] 走最短旋转路径
+        let dTheta = ((toTheta - startTheta + 540) % 360) - 180;
+        const t0 = performance.now();
+
+        if (tyreOverlay) {
+          tyreOverlay.classList.add('hidden');
+        }
+
+        const step = (now) => {
+          const raw = Math.min(1, (now - t0) / duration);
+          // 柔和三阶缓入缓出
+          const ease = raw < 0.5
+            ? 4 * raw * raw * raw
+            : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+
+          const theta = startTheta + dTheta * ease;
+          const phi = startPhi + (toPhi - startPhi) * ease;
+          const radius = startRadius + (toRadius - startRadius) * ease;
+          const x = startX * (1 - ease);
+          const y = startY + (HERO_TARGET_Y - startY) * ease;
+          const z = startZ + (toTargetZ - startZ) * ease;
+
+          car.cameraTarget = `${x.toFixed(5)}m ${y.toFixed(5)}m ${z.toFixed(5)}m`;
+          car.cameraOrbit = `${theta.toFixed(2)}deg ${phi.toFixed(2)}deg ${radius.toFixed(4)}m`;
+          car.fieldOfView = initialFov;
+          if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+
+          if (raw < 1) {
+            cameraGlideRaf = requestAnimationFrame(step);
+          } else {
+            cameraGlideRaf = 0;
+            car.cameraTarget = `0m ${HERO_TARGET_Y}m ${toTargetZ}m`;
+            car.cameraOrbit = `${toTheta}deg ${toPhi}deg ${toRadius}m`;
+            car.fieldOfView = initialFov;
+            if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+            if (revealTyresAt !== null && showTyreBadges && tyreOverlay) {
+              // 镜头停稳后先就位再纯淡入，零跳动零抖动
+              layoutTyreBadges();
+              requestAnimationFrame(() => {
+                if (showTyreBadges && !cameraGlideRaf && tyreOverlay) {
+                  tyreOverlay.classList.remove('hidden');
+                }
+              });
+            }
+          }
+        };
+        cameraGlideRaf = requestAnimationFrame(step);
+      }
+
+      // 俯视胎压视角：车头正朝上(+Z)、左轮在左(+X)、右轮在右(-X)，四轮对称排开且上下留白绝不截断
+      function glideToOverheadTyres() {
+        userPinched = false;
+        glideCamera({
+          toTheta: 180,
+          toPhi: 12,
+          toRadius: 0.156,
+          toTargetZ: -0.001,
+          duration: 560,
+          revealTyresAt: 1.0
+        });
+      }
+
+      // 退出俯视回到低机位 3/4 外观主角视角
+      function glideToHeroExterior() {
+        userPinched = false;
+        glideCamera({
+          toTheta: 35,
+          toPhi: 79,
+          toRadius: 0.089,
+          toTargetZ: HERO_TARGET_Z,
+          duration: 520,
+          revealTyresAt: null
+        });
+      }
+
+      // 追踪单指旋转 vs 双指缩放：双指放进座舱看内饰时放开距离保护，单指俯仰自动防截断
+      car.addEventListener('pointerdown', (e) => {
+        activePointers.add(e.pointerId);
+        if (activePointers.size >= 2) userPinched = true;
+        if (arrivalAnimating) cancelDriveIn(false);
+        if (cameraGlideRaf) {
+          cancelAnimationFrame(cameraGlideRaf);
+          cameraGlideRaf = 0;
+        }
+      });
+      const releasePointer = (e) => { activePointers.delete(e.pointerId); };
+      car.addEventListener('pointerup', releasePointer);
+      car.addEventListener('pointercancel', releasePointer);
+      car.addEventListener('pointerleave', releasePointer);
+
+      if (stageMode) {
+        car.setAttribute('camera-orbit', initialOrbit);
+        car.setAttribute('field-of-view', initialFov);
+        car.setAttribute('min-field-of-view', '14deg');
+        car.setAttribute('max-field-of-view', '42deg');
+        car.setAttribute('min-camera-orbit', 'auto 8deg 0.022m');
+        car.setAttribute('max-camera-orbit', 'auto 95deg 0.185m');
+        applyStageTheme(params.get('theme') || 'dark');
+      }
+
+      function applyPaintToModel() {
+        const model = car.model;
+        if (!model) return;
+        for (const material of model.materials) {
+          if (!/^CarPaint/i.test(material.name || '')) continue;
+          const pbr = material.pbrMetallicRoughness;
+          if (!pbr) continue;
+          pbr.setBaseColorFactor([...currentPaint.color, 1.0]);
+          pbr.setMetallicFactor(currentPaint.metallic);
+          pbr.setRoughnessFactor(currentPaint.roughness);
+        }
+      }
+
+      function buildSwatches() {
+        swatches.replaceChildren();
+        for (const paint of PAINTS) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'paint';
+          button.dataset.id = paint.id;
+          button.title = paint.name;
+          button.setAttribute('aria-label', paint.name);
+          const chip = document.createElement('span');
+          chip.className = 'chip';
+          chip.style.background = paint.chip;
+          button.append(chip);
+          button.addEventListener('click', () => setPaint(paint.id));
+          swatches.appendChild(button);
+        }
+        syncSwatches();
+      }
+
+      function syncSwatches() {
+        for (const button of swatches.querySelectorAll('.paint')) {
+          button.setAttribute('aria-pressed', button.dataset.id === currentPaint.id ? 'true' : 'false');
+        }
+        if (paintLabel) paintLabel.textContent = currentPaint.name;
+        car.alt = `2024 款艾瑞泽 8 1.6T 智版 3D 车模，${currentPaint.name}车漆、黑色内饰`;
+      }
+
+      function setPaint(id, announce = true) {
+        const next = PAINTS.find(p => p.id === id);
+        if (!next) return false;
+        currentPaint = next;
+        syncSwatches();
+        applyPaintToModel();
+        document.documentElement.style.setProperty('--selected-paint', next.chip);
+        if (announce) notify({ type: 'paint', id: next.id });
+        return true;
+      }
+      window.setPaint = (id) => setPaint(id, false);
+      window.getPaint = () => currentPaint.id;
+
+      function updateAutoRotateUI() {
+        rotateBtn.setAttribute('aria-pressed', car.autoRotate ? 'true' : 'false');
+        rotateBtn.title = car.autoRotate ? '暂停自动旋转' : '开启自动旋转';
+        rotateBtn.setAttribute('aria-label', car.autoRotate ? '暂停自动旋转' : '开启自动旋转');
+      }
+
+      function resetCamera() {
+        userPinched = false;
+        car.autoRotate = false;
+        updateAutoRotateUI();
+        if (stageMode && showTyreBadges) {
+          glideToOverheadTyres();
+          return;
+        }
+        car.cameraTarget = 'auto auto auto';
+        car.cameraOrbit = initialOrbit;
+        car.fieldOfView = initialFov;
+        if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+        else car.updateFraming();
+      }
+
+      let loaded = false;
+      const finishLoading = () => {
+        if (loaded) return;
+        loaded = true;
+        loaderBar.style.width = '100%';
+        requestAnimationFrame(() => {
+          applyPaintToModel();
+          if (stageMode) {
+            if (pendingDriveIn) {
+              stageOffscreenForArrival();
+              playDriveIn();
+            } else if (waitArrival) {
+              stageOffscreenForArrival();
+            } else {
+              car.cameraTarget = 'auto auto auto';
+              car.cameraOrbit = initialOrbit;
+              car.fieldOfView = initialFov;
+              if (typeof car.jumpCameraToGoal === 'function') car.jumpCameraToGoal();
+            }
+          }
+          loader.classList.add('hidden');
+          notify({ type: 'ready' });
+          if (!waitArrival && !pendingDriveIn) scheduleTyreLayout();
+        });
+      };
+
+      car.addEventListener('progress', (event) => {
+        const progress = event.detail?.totalProgress;
+        if (typeof progress === 'number' && Number.isFinite(progress)) {
+          loaderBar.style.width = `${Math.max(4, Math.min(100, progress * 100))}%`;
+        }
+        if (progress > 0.35) loaderHint.textContent = '正在抛光车漆与玻璃…';
+        if (progress > 0.75) loaderHint.textContent = '最后检查一下轮毂…';
+      });
+
+      car.addEventListener('load', () => {
+        applyPaintToModel();
+        updateAutoRotateUI();
+        finishLoading();
+      });
+
+      car.addEventListener('error', () => {
+        loaderHint.textContent = '车模加载失败，请刷新页面重试';
+        loaderBar.parentElement.style.display = 'none';
+      });
+
+      // 某些 WebView 环境在 load 事件之前模型已可用，兜底轮询。
+      const waitForModel = setInterval(() => {
+        if (car.model) {
+          applyPaintToModel();
+          finishLoading();
+          clearInterval(waitForModel);
+        }
+      }, 700);
+      setTimeout(() => clearInterval(waitForModel), 20000);
+
+      rotateBtn.addEventListener('click', () => {
+        car.autoRotate = !car.autoRotate;
+        if (car.autoRotate) car.autoRotateDelay = 1200;
+        updateAutoRotateUI();
+      });
+
+      resetBtn.addEventListener('click', resetCamera);
+
+      fullBtn.addEventListener('click', async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else await document.documentElement.requestFullscreen();
+        } catch (_) {}
+      });
+
+      closeBtn.addEventListener('click', () => notify({ type: 'close' }));
+
+      // 防止 iOS 上双击缩放页面，把双击留给复位视角。
+      car.addEventListener('dblclick', (event) => {
+        event.preventDefault();
+        resetCamera();
+      });
+
+      // 暴露给原生端用于关闭/同步。
+      window.showroom = {
+        setPaint: (id) => setPaint(id, false),
+        resetCamera,
+        setAutoRotate: (on) => { car.autoRotate = !!on; updateAutoRotateUI(); }
+      };
+
+      const boot = () => {
+        buildSwatches();
+        car.autoRotate = params.get('rotate') === '1';
+        updateAutoRotateUI();
+        // 原生端传 ?paint=... 时先应用一次，model 未就绪时由 load 事件补上。
+        applyPaintToModel();
+      };
+
+      if (window.customElements?.get) {
+        customElements.whenDefined('model-viewer').then(boot).catch(boot);
+      } else {
+        boot();
+      }
+      // 脚本尽早跑一次，防止自定义元素已定义。
+      boot();
+      setTimeout(() => { if (!loaded && car.model) finishLoading(); }, 2500);
+    })();
+  </script>
+</body>
+</html>

@@ -16,12 +16,20 @@ struct LoginView: View {
     @State private var code = ""
     @State private var slider: SliderSession?
     @State private var showSlider = false
+    @State private var smsCooldown = 0
+    @State private var cooldownTask: Task<Void, Never>?
 
     private var phoneValid: Bool {
         phone.count == 11 && phone.allSatisfy(\.isNumber)
     }
 
+    private var codeValid: Bool {
+        code.trimmingCharacters(in: .whitespacesAndNewlines).count >= 4
+    }
+
     private var busy: Bool { service.busyAction != nil }
+    private var sendingSMS: Bool { service.busyAction == "发送验证码" }
+    private var loggingIn: Bool { service.busyAction == "登录" || service.busyAction == "验证码登录" }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -62,14 +70,33 @@ struct LoginView: View {
         }
         .sheet(isPresented: $showSlider) {
             if let slider {
-                SliderCaptchaView(session: slider) { result in
-                    showSlider = false
-                    guard case .success(let completed) = result else { return }
-                    Task { await service.sendSMS(phone: phone, slider: completed) }
+                NavigationStack {
+                    SliderCaptchaView(session: slider) { result in
+                        showSlider = false
+                        switch result {
+                        case .success(let completed):
+                            Task {
+                                await service.sendSMS(phone: phone, slider: completed)
+                                if service.notice?.level == .info {
+                                    startSMSCooldown()
+                                }
+                            }
+                        case .failure(let err):
+                            service.notice = .warn("滑块验证未完成：\(err.localizedDescription)")
+                        }
+                    }
+                    .ignoresSafeArea(edges: .bottom)
+                    .navigationTitle("安全验证")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { showSlider = false }
+                        }
+                    }
                 }
-                .ignoresSafeArea()
             }
         }
+        .onDisappear { cooldownTask?.cancel() }
     }
 
     private var header: some View {
@@ -132,29 +159,35 @@ struct LoginView: View {
                 Button {
                     requestSMS()
                 } label: {
-                    Label("滑块验证并获取短信验证码", systemImage: "message.badge")
+                    HStack(spacing: 8) {
+                        if sendingSMS { ProgressView().scaleEffect(0.85) }
+                        Label(
+                            smsCooldown > 0 ? "重新获取验证码（\(smsCooldown)s）" : "滑块验证并获取短信验证码",
+                            systemImage: "message.badge"
+                        )
+                    }
                 }
                 .buttonStyle(GhostButtonStyle())
-                .disabled(!phoneValid || busy)
+                .disabled(!phoneValid || busy || smsCooldown > 0)
 
                 HStack(spacing: 10) {
                     FieldBox(icon: "number") {
-                        TextField("短信验证码", text: $code)
+                        TextField("4–6 位短信验证码", text: $code)
                             .keyboardType(.numberPad)
                             .textInputAutocapitalization(.never)
                             .textContentType(.oneTimeCode)
                     }
                     Button {
-                        Task { await service.loginSMS(phone: phone, code: code) }
+                        Task { await service.loginSMS(phone: phone, code: code.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     } label: {
                         HStack(spacing: 6) {
-                            if busy { ProgressView().tint(.white) }
+                            if loggingIn { ProgressView().tint(.white) }
                             Text("登录")
                         }
                         .frame(width: 72)
                     }
                     .buttonStyle(PrimaryButtonStyle(fullWidth: false))
-                    .disabled(!phoneValid || code.isEmpty || busy)
+                    .disabled(!phoneValid || !codeValid || busy)
                 }
             }
 
@@ -213,6 +246,17 @@ struct LoginView: View {
             showSlider = true
         } catch {
             service.notice = .error("无法创建滑块会话：\(error.localizedDescription)")
+        }
+    }
+
+    private func startSMSCooldown() {
+        cooldownTask?.cancel()
+        smsCooldown = 60
+        cooldownTask = Task {
+            while smsCooldown > 0 && !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { smsCooldown = max(0, smsCooldown - 1) }
+            }
         }
     }
 }

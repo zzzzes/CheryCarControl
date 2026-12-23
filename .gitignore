@@ -3,3 +3,8 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 .DS_Store
+work/
+Config/LocalSigning.xcconfig
+*.mobileprovision
+*.p12
+*.cer

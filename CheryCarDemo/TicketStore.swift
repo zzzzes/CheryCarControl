@@ -37,6 +37,30 @@ final class TicketStore: @unchecked Sendable {
         try? write(read().filter { Self.key($0) != Self.key(ticket) })
     }
 
+    /// 当 DTSP/STSP 服务端返回真实 `seq`/`sendId` 后，用真实票据原子替换 `beforeSubmit` 阶段落盘的空 `seq` 占位记录。
+    func replacePlaceholder(with ticket: CommandTicket) throws {
+        lock.lock(); defer { lock.unlock() }
+        var items = read().filter { item in
+            !(item.seq.isEmpty && item.platform == ticket.platform && item.vin == ticket.vin)
+        }
+        let key = Self.key(ticket)
+        if let index = items.firstIndex(where: { Self.key($0) == key }) {
+            items[index] = ticket
+        } else {
+            items.append(ticket)
+        }
+        try write(items)
+    }
+
+    /// 同步拒单（服务明确拒绝且未产生真实回执编号）时，清理本次留下的空 `seq` 占位记录。
+    func removePlaceholders(platform: Int, vin: String) {
+        lock.lock(); defer { lock.unlock() }
+        let filtered = read().filter { item in
+            !(item.seq.isEmpty && item.platform == platform && item.vin == vin)
+        }
+        try? write(filtered)
+    }
+
     private static func key(_ t: CommandTicket) -> String {
         "\(t.platform)|\(t.vin)|\(t.seq)|\(t.action)"
     }

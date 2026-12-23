@@ -11,6 +11,7 @@ enum ControlSheet: String, CaseIterable, Identifiable {
     case tailgate
     case seat
     case sunroof
+    case charge
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ enum ControlSheet: String, CaseIterable, Identifiable {
         case .tailgate: return "尾门与前备箱"
         case .seat: return "座椅舒适"
         case .sunroof: return "天窗与方向盘"
+        case .charge: return "充电启停"
         }
     }
 
@@ -37,6 +39,7 @@ enum ControlSheet: String, CaseIterable, Identifiable {
         case "tailgate", "trunk", "frunk": self = .tailgate
         case "seat": self = .seat
         case "sunroof", "steering": self = .sunroof
+        case "charge", "charging": self = .charge
         default: return nil
         }
     }
@@ -79,6 +82,8 @@ struct ControlSheetHost: View {
                         SeatPanel(car: car, sending: $sending, outcome: $outcome)
                     case .sunroof:
                         SunroofSteeringPanel(car: car, sending: $sending, outcome: $outcome)
+                    case .charge:
+                        ChargeControlPanel(car: car, sending: $sending, outcome: $outcome)
                     }
                 }
                 .padding(16)
@@ -113,7 +118,7 @@ private struct DoorLockPanel: View {
                 icon: locked == false ? "lock.open.fill" : "lock.fill",
                 tone: locked == false ? .warn : locked == true ? .ok : .neutral,
                 title: "当前门锁：\(service.snapshot(for: car)?.lockText ?? "未知")",
-                detail: "锁车使用稳定接口；解锁属于实验入口，操作前需二次确认。"
+                detail: "锁车使用稳定接口；解锁属于实验入口，操作前需二次确认，并通过 Face ID / 指纹 / 锁屏密码验证机主身份。"
             )
             HStack(spacing: 12) {
                 PanelActionButton(title: "整车落锁", icon: "lock.fill", tone: .accent, loading: sending) {
@@ -124,7 +129,8 @@ private struct DoorLockPanel: View {
                     icon: "lock.open.fill",
                     tone: .warn,
                     loading: sending,
-                    confirm: "确认解锁整车车门？"
+                    confirm: "确认解锁整车车门？",
+                    requireAuth: true
                 ) {
                     Task { await run { await service.unlock(car) } }
                 }
@@ -151,6 +157,7 @@ private struct ClimatePanel: View {
     @State private var temperature: Double
     @State private var minutes: Int = 15
     @State private var defrostWithAir: Bool
+    @State private var backDefrostWithAir: Bool = false
 
     init(
         car: Car,
@@ -163,7 +170,7 @@ private struct ClimatePanel: View {
         _sending = sending
         _outcome = outcome
         _temperature = State(initialValue: initialTemperature)
-        _defrostWithAir = State(initialValue: initialDefrost)
+        _defrostWithAir = State(initialValue: initialDefrost && car.platform != "2")
     }
 
     private var isSTSP: Bool { car.platform == "2" }
@@ -248,22 +255,38 @@ private struct ClimatePanel: View {
             .padding(14)
             .background(Theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-            // 3. 三列一键快捷模式
+            // 3. 快捷温控预填与除霜控制（一键温控仅预填温度防误触；STSP 拆分独立开/关前除霜，NTSP/DTSP 支持前后除霜）
             HStack(spacing: 10) {
-                quickModeTile(icon: "sun.max", title: "一键升温", active: Int(temperature) == 28) {
+                quickModeTile(icon: "sun.max", title: "预填升温 28°", active: Int(temperature) == 28) {
                     temperature = 28
-                    Task { await startClimate(temp: 28, defrost: false, label: "一键升温 28℃") }
+                    if !isSTSP { defrostWithAir = true }
                 }
-                quickModeTile(icon: "snowflake", title: "一键降温", active: Int(temperature) == 18) {
+                quickModeTile(icon: "snowflake", title: "预填降温 18°", active: Int(temperature) == 18) {
                     temperature = 18
-                    Task { await startClimate(temp: 18, defrost: false, label: "一键降温 18℃") }
+                    defrostWithAir = false
+                    backDefrostWithAir = false
                 }
-                quickModeTile(
-                    icon: "windshield.front.and.heat.waves",
-                    title: "前除霜",
-                    active: defrostWithAir
-                ) {
-                    if isSTSP {
+                if !isSTSP {
+                    quickModeTile(
+                        icon: "windshield.front.and.heat.waves",
+                        title: "前除霜",
+                        active: defrostWithAir
+                    ) {
+                        defrostWithAir.toggle()
+                    }
+                    quickModeTile(
+                        icon: "windshield.rear.and.heat.waves",
+                        title: "后除霜",
+                        active: backDefrostWithAir
+                    ) {
+                        backDefrostWithAir.toggle()
+                    }
+                }
+            }
+
+            if isSTSP {
+                HStack(spacing: 10) {
+                    PanelActionButton(title: "开启前除霜", icon: "windshield.front.and.heat.waves", tone: .warn, loading: sending) {
                         Task {
                             await send(
                                 action: "air",
@@ -271,8 +294,15 @@ private struct ClimatePanel: View {
                                 params: ["frontDefrosting": .string("1")]
                             )
                         }
-                    } else {
-                        defrostWithAir.toggle()
+                    }
+                    PanelActionButton(title: "关闭前除霜", icon: "windshield.front.and.wiper", tone: .neutral, loading: sending) {
+                        Task {
+                            await send(
+                                action: "air",
+                                label: "关闭前挡除霜",
+                                params: ["frontDefrosting": .string("0")]
+                            )
+                        }
                     }
                 }
             }
@@ -305,6 +335,7 @@ private struct ClimatePanel: View {
                         await startClimate(
                             temp: Int(temperature),
                             defrost: !isSTSP && defrostWithAir,
+                            backDefrost: !isSTSP && backDefrostWithAir,
                             label: "开启空调 \(Int(temperature))℃"
                         )
                     }
@@ -320,9 +351,12 @@ private struct ClimatePanel: View {
 
             OutcomeBanner(outcome: outcome)
 
-            Text("指令会真的发给车辆，执行结果以车况回读为准")
+            Text(car.platform == "0"
+                 ? "指令会真实发往车辆，执行结果以车况回读为准。"
+                 : "指令会真实发往车辆；部分 DTSP/STSP 车型关闭空调可能联动熄火，请以实车行为为准。")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
                 .padding(.top, 2)
         }
     }
@@ -355,7 +389,7 @@ private struct ClimatePanel: View {
         .disabled(sending)
     }
 
-    private func startClimate(temp: Int, defrost: Bool, label: String) async {
+    private func startClimate(temp: Int, defrost: Bool, backDefrost: Bool = false, label: String) async {
         var params: [String: JSON] = [
             "airType": .string("0"),
             "airControlType": .string("1"),
@@ -364,6 +398,7 @@ private struct ClimatePanel: View {
         if !isSTSP {
             params["times"] = .string(String(minutes))
             if defrost { params["frontDefrosting"] = .string("1") }
+            if backDefrost { params["backDefrosting"] = .string("1") }
         }
         await send(action: "air", label: label, params: params)
     }
@@ -448,7 +483,8 @@ private struct WindowPanel: View {
                     icon: "arrow.down.to.line",
                     tone: .warn,
                     loading: sending,
-                    confirm: "确认打开\(effectiveTarget.rawValue)？"
+                    confirm: "确认打开\(effectiveTarget.rawValue)？",
+                    requireAuth: true
                 ) {
                     Task { await sendWindow(mode: 1, modeLabel: "打开") }
                 }
@@ -493,20 +529,26 @@ private struct FindCarPanel: View {
     @Binding var outcome: CommandOutcome?
     @EnvironmentObject private var service: CarService
 
+    private var isDTSP: Bool { car.platform == "1" }
+
     var body: some View {
         VStack(spacing: 14) {
             SheetInfoBanner(
                 icon: "speaker.wave.3.fill",
                 tone: .accent,
-                title: "闪灯或鸣笛持续约 30 秒",
-                detail: "地库或夜间寻车建议优先使用「仅闪灯」避免扰民。"
+                title: isDTSP ? "DTSP 平台仅支持「闪灯鸣笛」寻车" : "闪灯或鸣笛持续约 30 秒",
+                detail: isDTSP
+                    ? "DTSP 协议未提供独立闪灯或独立鸣笛模式，已按平台能力收敛。"
+                    : "地库或夜间寻车建议优先使用「仅闪灯」避免扰民。"
             )
             HStack(spacing: 10) {
-                PanelActionButton(title: "仅闪灯", icon: "lightbulb.fill", tone: .neutral, loading: sending) {
-                    Task { await run(1, "闪灯寻车") }
-                }
-                PanelActionButton(title: "仅鸣笛", icon: "speaker.wave.2.fill", tone: .neutral, loading: sending) {
-                    Task { await run(2, "鸣笛寻车") }
+                if !isDTSP {
+                    PanelActionButton(title: "仅闪灯", icon: "lightbulb.fill", tone: .neutral, loading: sending) {
+                        Task { await run(1, "闪灯寻车") }
+                    }
+                    PanelActionButton(title: "仅鸣笛", icon: "speaker.wave.2.fill", tone: .neutral, loading: sending) {
+                        Task { await run(2, "鸣笛寻车") }
+                    }
                 }
                 PanelActionButton(title: "闪灯鸣笛", icon: "megaphone.fill", tone: .accent, loading: sending) {
                     Task { await run(3, "闪灯鸣笛") }
@@ -518,11 +560,19 @@ private struct FindCarPanel: View {
 
     private func run(_ mode: Int, _ label: String) async {
         sending = true; outcome = nil
-        outcome = await service.sendControl(
-            action: "find_car",
-            label: label,
-            params: ["controlType": .number(Double(mode))],
-            car: car)
+        let params: [String: JSON] = ["controlType": .number(Double(mode))]
+        do {
+            _ = try ControlCatalog.validatedParameters(action: "find_car", parameters: params, platform: car.platform)
+            outcome = await service.sendControl(
+                action: "find_car",
+                label: label,
+                params: params,
+                car: car)
+        } catch let err as CheryError {
+            outcome = CommandOutcome(succeeded: false, message: CarService.message(for: err))
+        } catch {
+            outcome = CommandOutcome(succeeded: false, message: error.localizedDescription)
+        }
         sending = false
     }
 }
@@ -536,6 +586,7 @@ private struct EnginePanel: View {
     @EnvironmentObject private var service: CarService
 
     @State private var minutes = 10
+    private var isSTSP: Bool { car.platform == "2" }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -543,21 +594,25 @@ private struct EnginePanel: View {
                 icon: "bolt.car.fill",
                 tone: service.snapshot(for: car)?.engineOn == true ? .warn : .neutral,
                 title: "当前动力状态：\(service.snapshot(for: car)?.engineText ?? "未知")",
-                detail: "启动发动机前请确保车辆停放在通风安全环境；熄火属于实验入口。"
+                detail: isSTSP
+                    ? "STSP 平台运行时长由车端默认控制；启动前请确保停放在通风安全环境。"
+                    : "启动发动机前请确保车辆停放在通风安全环境；熄火属于实验入口。"
             )
 
-            HStack {
-                Label("启动时长", systemImage: "timer")
-                    .font(.system(size: 14, weight: .medium))
-                Spacer()
-                Text("\(minutes) 分钟")
-                    .font(Theme.numeric(20, .bold))
-                    .foregroundStyle(Theme.accent)
-                Stepper("", value: $minutes, in: 5...30, step: 5)
-                    .labelsHidden()
-                    .fixedSize()
+            if !isSTSP {
+                HStack {
+                    Label("启动时长", systemImage: "timer")
+                        .font(.system(size: 14, weight: .medium))
+                    Spacer()
+                    Text("\(minutes) 分钟")
+                        .font(Theme.numeric(20, .bold))
+                        .foregroundStyle(Theme.accent)
+                    Stepper("", value: $minutes, in: 5...30, step: 5)
+                        .labelsHidden()
+                        .fixedSize()
+                }
+                .card(padding: 14, radius: 16)
             }
-            .card(padding: 14, radius: 16)
 
             HStack(spacing: 12) {
                 PanelActionButton(
@@ -565,7 +620,8 @@ private struct EnginePanel: View {
                     icon: "power",
                     tone: .accent,
                     loading: sending,
-                    confirm: "确认远程启动发动机 \(minutes) 分钟？"
+                    confirm: isSTSP ? "确认远程启动车辆？" : "确认远程启动发动机 \(minutes) 分钟？",
+                    requireAuth: true
                 ) {
                     Task {
                         sending = true; outcome = nil
@@ -578,7 +634,8 @@ private struct EnginePanel: View {
                     icon: "stop.circle.fill",
                     tone: .bad,
                     loading: sending,
-                    confirm: "确认立即远程熄火？"
+                    confirm: "确认立即远程熄火？",
+                    requireAuth: true
                 ) {
                     Task {
                         sending = true; outcome = nil
@@ -620,7 +677,8 @@ private struct TailgatePanel: View {
                         icon: "car.side.rear.open",
                         tone: .accent,
                         loading: sending,
-                        confirm: "确认打开电动尾门？"
+                        confirm: "确认打开电动尾门？",
+                        requireAuth: true
                     ) {
                         Task { await run(action: "tailgate", label: "打开尾门", params: ["controlType": .string("1")]) }
                     }
@@ -630,9 +688,9 @@ private struct TailgatePanel: View {
                 }
             }
 
-            if car.platform != "2" {
+            if car.platform == "0" {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("前备箱（部分纯电车型）")
+                    Text("前备箱（仅 NTSP 部分纯电车型）")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
                     HStack(spacing: 12) {
@@ -641,7 +699,8 @@ private struct TailgatePanel: View {
                             icon: "car.side.front.open",
                             tone: .warn,
                             loading: sending,
-                            confirm: "确认打开前备箱？"
+                            confirm: "确认打开前备箱？",
+                            requireAuth: true
                         ) {
                             Task { await run(action: "frunk_control", label: "打开前备箱", params: ["controlType": .number(1)]) }
                         }
@@ -852,77 +911,88 @@ private struct SunroofSteeringPanel: View {
     @State private var steeringLevel = 2
 
     private var isSTSP: Bool { car.platform == "2" }
+    private var isDTSP: Bool { car.platform == "1" }
 
     var body: some View {
         VStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label("天窗控制", systemImage: "sun.max.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                    Spacer()
-                    if !isSTSP {
-                        Toggle("全景模式", isOn: $panoramic)
-                            .labelsHidden()
-                            .tint(Theme.accent)
-                        Text(panoramic ? "全景" : "普通")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+            if isDTSP {
+                SheetInfoBanner(
+                    icon: "exclamationmark.triangle.fill",
+                    tone: .warn,
+                    title: "DTSP 平台暂不支持远程天窗与方向盘加热",
+                    detail: "当前协议仅 NTSP 与 STSP 支持天窗及方向盘加热控制，已屏蔽不可用操作避免必败。"
+                )
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Label("天窗控制", systemImage: "sun.max.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                        Spacer()
+                        if !isSTSP {
+                            Toggle("全景模式", isOn: $panoramic)
+                                .labelsHidden()
+                                .tint(Theme.accent)
+                            Text(panoramic ? "全景" : "普通")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        PanelActionButton(title: "关闭天窗", icon: "rectangle.fill", tone: .accent, loading: sending) {
+                            Task { await sendSunroof("0", "关闭天窗") }
+                        }
+                        PanelActionButton(title: "翘起通风", icon: "wind", tone: .ok, loading: sending) {
+                            Task { await sendSunroof("2", "天窗通风") }
+                        }
+                        PanelActionButton(
+                            title: "打开天窗",
+                            icon: "sun.max.fill",
+                            tone: .warn,
+                            loading: sending,
+                            confirm: "确认打开天窗？",
+                            requireAuth: true
+                        ) {
+                            Task { await sendSunroof("1", "打开天窗") }
+                        }
                     }
                 }
-                HStack(spacing: 10) {
-                    PanelActionButton(title: "关闭天窗", icon: "rectangle.fill", tone: .accent, loading: sending) {
-                        Task { await sendSunroof("0", "关闭天窗") }
-                    }
-                    PanelActionButton(title: "翘起通风", icon: "wind", tone: .ok, loading: sending) {
-                        Task { await sendSunroof("2", "天窗通风") }
-                    }
-                    PanelActionButton(
-                        title: "打开天窗",
-                        icon: "sun.max.fill",
-                        tone: .warn,
-                        loading: sending,
-                        confirm: "确认打开天窗？"
-                    ) {
-                        Task { await sendSunroof("1", "打开天窗") }
-                    }
-                }
-            }
-            .card(padding: 14, radius: 16)
+                .card(padding: 14, radius: 16)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label("方向盘加热", systemImage: "steeringwheel.and.heat.waves")
-                        .font(.system(size: 14, weight: .semibold))
-                    Spacer()
-                    Text("\(steeringLevel) 档")
-                        .font(Theme.numeric(15, .bold))
-                        .foregroundStyle(Theme.tint(.warn))
-                    Stepper("", value: $steeringLevel, in: 1...3, step: 1)
-                        .labelsHidden()
-                        .fixedSize()
-                }
-                HStack(spacing: 12) {
-                    PanelActionButton(title: "开启加热", icon: "flame.fill", tone: .warn, loading: sending) {
-                        Task {
-                            await sendGeneric(
-                                action: "steering_wheel_control",
-                                label: "方向盘加热",
-                                params: ["controlType": .string("1"), "level": .number(Double(steeringLevel))]
-                            )
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Label("方向盘加热", systemImage: "steeringwheel.and.heat.waves")
+                            .font(.system(size: 14, weight: .semibold))
+                        Spacer()
+                        Text("\(steeringLevel) 档")
+                            .font(Theme.numeric(15, .bold))
+                            .foregroundStyle(Theme.tint(.warn))
+                        Stepper("", value: $steeringLevel, in: 1...3, step: 1)
+                            .labelsHidden()
+                            .fixedSize()
+                    }
+                    HStack(spacing: 12) {
+                        PanelActionButton(title: "开启加热", icon: "flame.fill", tone: .warn, loading: sending) {
+                            Task {
+                                await sendGeneric(
+                                    action: "steering_wheel_control",
+                                    label: "方向盘加热",
+                                    params: ["controlType": .string("1"), "level": .number(Double(steeringLevel))]
+                                )
+                            }
+                        }
+                        PanelActionButton(title: "关闭加热", icon: "power", tone: .neutral, loading: sending) {
+                            Task {
+                                await sendGeneric(
+                                    action: "steering_wheel_control",
+                                    label: "关闭方向盘加热",
+                                    params: ["controlType": .string("0"), "level": .number(0)]
+                                )
+                            }
                         }
                     }
-                    PanelActionButton(title: "关闭加热", icon: "power", tone: .neutral, loading: sending) {
-                        Task {
-                            await sendGeneric(
-                                action: "steering_wheel_control",
-                                label: "关闭方向盘加热",
-                                params: ["controlType": .string("0"), "level": .number(0)]
-                            )
-                        }
-                    }
                 }
+                .card(padding: 14, radius: 16)
             }
-            .card(padding: 14, radius: 16)
 
             OutcomeBanner(outcome: outcome)
         }
@@ -942,6 +1012,72 @@ private struct SunroofSteeringPanel: View {
         do {
             _ = try ControlCatalog.validatedParameters(action: action, parameters: params, platform: car.platform)
             outcome = await service.sendControl(action: action, label: label, params: params, car: car)
+        } catch let err as CheryError {
+            outcome = CommandOutcome(succeeded: false, message: CarService.message(for: err))
+        } catch {
+            outcome = CommandOutcome(succeeded: false, message: error.localizedDescription)
+        }
+        sending = false
+    }
+}
+
+// MARK: - 9. 充电启停（新能源 / 混动车型）
+
+private struct ChargeControlPanel: View {
+    let car: Car
+    @Binding var sending: Bool
+    @Binding var outcome: CommandOutcome?
+    @EnvironmentObject private var service: CarService
+
+    private var supported: Bool { car.platform == "0" || car.platform == "2" }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            SheetInfoBanner(
+                icon: "bolt.batteryblock.fill",
+                tone: supported ? .ok : .warn,
+                title: supported ? "远程充电启停控制" : "DTSP 平台暂不支持远程充电启停",
+                detail: supported
+                    ? "请先确认已插枪连接充电桩；当前电量 \(service.snapshot(for: car)?.batteryText ?? "—")。"
+                    : "当前仅 NTSP 与 STSP 平台支持 charge_start_stop_control 指令。"
+            )
+
+            if supported {
+                HStack(spacing: 12) {
+                    PanelActionButton(title: "开始充电", icon: "bolt.fill", tone: .ok, loading: sending) {
+                        Task { await run("1", "开始充电") }
+                    }
+                    PanelActionButton(
+                        title: "停止充电",
+                        icon: "bolt.slash.fill",
+                        tone: .warn,
+                        loading: sending,
+                        confirm: "确认停止当前充电？"
+                    ) {
+                        Task { await run("0", "停止充电") }
+                    }
+                }
+            }
+
+            OutcomeBanner(outcome: outcome)
+        }
+    }
+
+    private func run(_ mode: String, _ label: String) async {
+        sending = true; outcome = nil
+        let params: [String: JSON] = ["controlType": .string(mode)]
+        do {
+            _ = try ControlCatalog.validatedParameters(
+                action: "charge_start_stop_control",
+                parameters: params,
+                platform: car.platform
+            )
+            outcome = await service.sendControl(
+                action: "charge_start_stop_control",
+                label: label,
+                params: params,
+                car: car
+            )
         } catch let err as CheryError {
             outcome = CommandOutcome(succeeded: false, message: CarService.message(for: err))
         } catch {
@@ -982,11 +1118,14 @@ private struct SheetInfoBanner: View {
 }
 
 private struct PanelActionButton: View {
+    @EnvironmentObject private var service: CarService
     let title: String
     let icon: String
     var tone: Theme.Tone
     var loading: Bool = false
     var confirm: String?
+    /// 危险动作（解锁/开窗/开尾门/开天窗/启动或熄火）：二次确认后再做 Face ID / 指纹 / 锁屏密码验证。
+    var requireAuth: Bool = false
     let action: () -> Void
 
     @State private var confirming = false
@@ -995,7 +1134,14 @@ private struct PanelActionButton: View {
         if let confirm {
             coreButton { confirming = true }
                 .confirmationDialog(confirm, isPresented: $confirming, titleVisibility: .visible) {
-                    Button(confirm, role: .destructive) { action() }
+                    Button("确认\(title)", role: .destructive) {
+                        guard requireAuth, !service.demo else { action(); return }
+                        Task { @MainActor in
+                            if await UserAuth.verify(reason: "验证身份后执行「\(title)」") {
+                                action()
+                            }
+                        }
+                    }
                     Button("取消", role: .cancel) {}
                 }
         } else {

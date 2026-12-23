@@ -4,6 +4,16 @@ import CheryVehicleSDK
 /// 离线演示数据。全部为合成值，不联网、不登录、不代表任何真实车辆。
 enum DemoData {
     static let cars: [Car] = [
+        // 2024 款艾瑞泽 8 1.6T 智版：默认展示随包内置的真实 3D 车模（钻石银 + 黑色内饰）。
+        Car(json: .object([
+            "vin": .string("LSJDA2E31MB000004"),
+            "vehicleName": .string("艾瑞泽 8 2024款 1.6T 智"),
+            "plateNumber": .string("皖A00004"),
+            "platform": .string("1"),
+            "powerType": .string("1"),
+            "sunroofType": .string("1"),
+            "dkType": .string("0"),
+        ])),
         Car(json: .object([
             "vin": .string("LSJDA2E31MB000001"),
             "vehicleName": .string("瑞虎 8 PLUS"),
@@ -20,6 +30,15 @@ enum DemoData {
             "platform": .string("2"),
             "powerType": .string("2"),
             "sunroofType": .string("1"),
+            "dkType": .string("0"),
+        ])),
+        Car(json: .object([
+            "vin": .string("LSJDA2E31MB000003"),
+            "vehicleName": .string("星途 凌云 400T"),
+            "plateNumber": .string("皖A00003"),
+            "platform": .string("1"),
+            "powerType": .string("1"),
+            "sunroofType": .string("0"),
             "dkType": .string("0"),
         ])),
     ].compactMap { $0 }
@@ -85,5 +104,32 @@ enum DemoData {
                 .object(["id": .string("207")]),
                 .object(["id": .string("1130")]),
               ])
+    }
+
+    /// 合成的 DTSP 行程记录（字段按 SDK 文档已观察到的名字，不含真实轨迹）。
+    static func tripRecord() -> TripRecordData {
+        TripRecordData(
+            settings: .object([
+                "switchState": .number(1),
+                "positionSwitchState": .number(1),
+            ]),
+            summary: .object([
+                "consumeTime": .number(42),
+                "distance": .number(28.6),
+                "consumeTimeSum": .number(1260),
+                "distanceSum": .number(842.5),
+            ]),
+            detail: .object([
+                "startTime": .string("2026-12-18 08:12:00"),
+                "endTime": .string("2026-12-18 08:54:00"),
+                "distance": .number(28.6),
+                "mileage": .number(842.5),
+                "points": .array([
+                    .object(["lon": .number(121.473701), "lat": .number(31.230416)]),
+                    .object(["lon": .number(121.483102), "lat": .number(31.236780)]),
+                    .object(["lon": .number(121.492554), "lat": .number(31.241905)]),
+                ]),
+            ]),
+            settingsError: nil, summaryError: nil, detailError: nil)
     }
 }

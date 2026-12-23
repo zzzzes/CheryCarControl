@@ -90,7 +90,8 @@ struct TyreCard: View {
         let status = entry["status"].text
         let tone: Theme.Tone = status == "warning" ? .bad : status == "normal" ? .ok : .neutral
         let posName = Self.names[entry["position"].text] ?? "—"
-        let alarmLabel = Self.alarmLabel(for: entry["alarm_name"].text, status: status)
+        let conditions = (entry["conditions"].array ?? []).map(\.text)
+        let alarmLabel = Self.alarmLabel(for: entry["alarm_name"].text, conditions: conditions, status: status)
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
@@ -136,7 +137,26 @@ struct TyreCard: View {
         )
     }
 
-    private static func alarmLabel(for name: String, status: String) -> String {
+    /// 完整支持 SDK 全部 16 种胎压告警码（含 10 种复合高危告警），优先组合 `conditions` 输出中文标签。
+    private static func alarmLabel(for name: String, conditions: [String], status: String) -> String {
+        let conditionMap: [String: String] = [
+            "rapid_loss": "急漏气",
+            "low_pressure": "低压",
+            "high_pressure": "高压",
+            "high_temperature": "高温",
+            "sensor_fault": "传感器异常",
+            "abnormal": "异常",
+        ]
+        if !conditions.isEmpty {
+            var seen = Set<String>()
+            let labels = conditions.compactMap { code -> String? in
+                guard let zh = conditionMap[code], seen.insert(zh).inserted else { return nil }
+                return zh
+            }
+            if !labels.isEmpty {
+                return labels.joined(separator: "·")
+            }
+        }
         switch name {
         case "normal": return "正常"
         case "low_pressure": return "低压"
@@ -182,30 +202,45 @@ struct CapabilityCard: View {
     private var rows: [Row] {
         if car.platform == "2" {
             guard let controls = features["controls"].object else { return [] }
-            return controls
-                .filter { !$0.value["permission_code"].text.isEmpty }
-                .map { key, value in
-                    Row(
-                        id: key,
-                        title: Self.stspNames[key] ?? key,
-                        detail: "指令码 \(value["permission_code"].text)",
-                        listed: value["service_listed"].boolValue)
+            // 按 permission_code 去重（如 engine 与 remote_start 共享 00779），避免分子大于分母
+            var grouped: [String: (keys: [String], listed: Bool?)] = [:]
+            for (key, value) in controls {
+                let code = value["permission_code"].text
+                guard !code.isEmpty else { continue }
+                let listed = value["service_listed"].boolValue
+                if var existing = grouped[code] {
+                    existing.keys.append(key)
+                    existing.listed = existing.listed ?? listed
+                    grouped[code] = existing
+                } else {
+                    grouped[code] = ([key], listed)
                 }
-                .sorted { lhs, rhs in
-                    if (lhs.listed == true) != (rhs.listed == true) { return lhs.listed == true }
-                    return lhs.title < rhs.title
-                }
+            }
+            return grouped.map { code, entry in
+                let titles = entry.keys.sorted().map { Self.stspNames[$0] ?? $0 }
+                return Row(
+                    id: code,
+                    title: titles.joined(separator: " / "),
+                    detail: "指令码 \(code)",
+                    listed: entry.listed
+                )
+            }
+            .sorted { lhs, rhs in
+                if (lhs.listed == true) != (rhs.listed == true) { return lhs.listed == true }
+                return lhs.title < rhs.title
+            }
         }
         guard let list = features["features"].object else { return [] }
         return ["sunroof", "electric_tailgate", "trunk_unlock"].compactMap { key in
             guard let entry = list[key] else { return nil }
             let remote = entry["remote_listed"].boolValue
             let ble = entry["ble_listed"].boolValue
+            // 远程能力状态严格只取 remote_listed，绝不把仅蓝牙项混淆为远程能力
             return Row(
                 id: key,
                 title: Self.ntspNames[key] ?? key,
                 detail: remote == nil && ble == nil ? "权限清单不可用" : "远程 \(Self.word(remote)) · 蓝牙 \(Self.word(ble))",
-                listed: remote ?? ble)
+                listed: remote)
         }
     }
 
@@ -233,7 +268,7 @@ struct CapabilityCard: View {
                     SectionHeader(
                         title: "远程能力清单",
                         icon: "checklist",
-                        trailing: "已列出 \(listedRows.count) / 共 \(permissionsCount) 项"
+                        trailing: "已识别 \(listedRows.count) 项"
                     )
                     Image(systemName: "chevron.down")
                         .font(.system(size: 12, weight: .semibold))

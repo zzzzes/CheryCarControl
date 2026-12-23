@@ -107,6 +107,9 @@ struct PendingTicketRow: View {
     let ticket: CommandTicket
     let receipt: String?
 
+    @State private var querying = false
+    @State private var confirmingDelete = false
+
     private var isSuccess: Bool { receipt == "执行成功" }
     private var isFailed: Bool { receipt?.hasPrefix("车辆返回失败") == true }
     private var isFinal: Bool { isSuccess || isFailed }
@@ -129,25 +132,38 @@ struct PendingTicketRow: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(ticket.action).font(.system(size: 14, weight: .semibold))
-                Text("\(ticket.vin.suffix(6)) · \(ticket.seq)")
+                Text("\(ticket.vin.suffix(6)) · \(ticket.seq.isEmpty ? "未取得回执号" : ticket.seq)")
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(receipt ?? "等待查询回执")
+                Text(receipt ?? (ticket.seq.isEmpty ? "网络异常未取得服务端编号" : "等待查询回执"))
                     .font(.caption2)
                     .foregroundStyle(isFinal ? Theme.tint(tone) : .secondary)
             }
             Spacer(minLength: 8)
 
-            if !isFinal {
-                Button("查询") { Task { await service.query(ticket) } }
-                    .buttonStyle(GhostButtonStyle())
-                    .frame(width: 64)
-                    .controlSize(.small)
+            if !isFinal && !ticket.seq.isEmpty {
+                Button {
+                    Task {
+                        querying = true
+                        await service.query(ticket)
+                        querying = false
+                    }
+                } label: {
+                    if querying {
+                        ProgressView().scaleEffect(0.75)
+                    } else {
+                        Text("查询")
+                    }
+                }
+                .buttonStyle(GhostButtonStyle())
+                .frame(width: 64)
+                .controlSize(.small)
+                .disabled(querying || service.busyAction != nil)
             }
             Button(role: .destructive) {
-                service.forget(ticket)
+                confirmingDelete = true
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
@@ -155,6 +171,16 @@ struct PendingTicketRow: View {
                     .padding(6)
             }
             .buttonStyle(.plain)
+            .confirmationDialog(
+                isFinal ? "移除这条指令记录？" : "该指令尚未确认终态，移除后将无法再查回执，确认移除？",
+                isPresented: $confirmingDelete,
+                titleVisibility: .visible
+            ) {
+                Button("确认移除", role: .destructive) {
+                    service.forget(ticket)
+                }
+                Button("取消", role: .cancel) {}
+            }
         }
         .padding(.vertical, 2)
     }

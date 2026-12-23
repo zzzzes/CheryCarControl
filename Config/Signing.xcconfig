@@ -1,0 +1,9 @@
+// 默认占位签名配置（不含任何个人团队 ID 或敏感信息）。
+// 本机真机签名请新建同目录 `LocalSigning.xcconfig`（已在 .gitignore 中忽略）覆盖以下变量：
+//   APP_BUNDLE_ID_PREFIX = com.yourname
+//   LOCAL_DEVELOPMENT_TEAM = YOURTEAMID
+
+APP_BUNDLE_ID_PREFIX = com.example
+LOCAL_DEVELOPMENT_TEAM =
+
+#include? "LocalSigning.xcconfig"
