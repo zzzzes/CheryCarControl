@@ -5,12 +5,16 @@ struct LoginView: View {
     @EnvironmentObject private var service: CarService
 
     private enum Mode: String, CaseIterable, Identifiable {
-        case sms = "短信验证码"
         case password = "账号密码"
+        case sms = "短信验证码"
         var id: String { rawValue }
     }
 
-    @State private var mode: Mode = .sms
+    private enum FocusField: Hashable {
+        case phone, password, code
+    }
+
+    @AppStorage("lastLoginMode") private var storedMode: String = Mode.password.rawValue
     @State private var phone = ""
     @State private var password = ""
     @State private var code = ""
@@ -18,6 +22,17 @@ struct LoginView: View {
     @State private var showSlider = false
     @State private var smsCooldown = 0
     @State private var cooldownTask: Task<Void, Never>?
+    @State private var didAutoSubmitCode = false
+    @FocusState private var focusedField: FocusField?
+
+    private var modeBinding: Binding<Mode> {
+        Binding(
+            get: { Mode(rawValue: storedMode) ?? .password },
+            set: { storedMode = $0.rawValue }
+        )
+    }
+
+    private var mode: Mode { Mode(rawValue: storedMode) ?? .password }
 
     private var phoneValid: Bool {
         phone.count == 11 && phone.allSatisfy(\.isNumber)
@@ -70,30 +85,41 @@ struct LoginView: View {
         }
         .sheet(isPresented: $showSlider) {
             if let slider {
-                NavigationStack {
-                    SliderCaptchaView(session: slider) { result in
-                        showSlider = false
-                        switch result {
-                        case .success(let completed):
-                            Task {
-                                await service.sendSMS(phone: phone, slider: completed)
-                                if service.notice?.level == .info {
-                                    startSMSCooldown()
-                                }
+                SliderCaptchaView(session: slider) { result in
+                    showSlider = false
+                    switch result {
+                    case .success(let completed):
+                        Task {
+                            let sent = await service.sendSMS(phone: phone, slider: completed)
+                            if sent {
+                                startSMSCooldown()
+                                didAutoSubmitCode = false
+                                focusedField = .code
                             }
-                        case .failure(let err):
-                            service.notice = .warn("滑块验证未完成：\(err.localizedDescription)")
                         }
-                    }
-                    .ignoresSafeArea(edges: .bottom)
-                    .navigationTitle("安全验证")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("取消") { showSlider = false }
+                    case .failure(let err):
+                        if case SliderVerificationError.invalidState = err {
+                            // 用户主动取消滑块验证时保持安静，不弹生硬报错
+                            return
                         }
+                        service.notice = .warn(Self.sliderErrorText(err))
                     }
                 }
+                .ignoresSafeArea()
+            }
+        }
+        .onChange(of: code) { newValue in
+            let digits = newValue.filter(\.isNumber)
+            if digits != newValue {
+                code = digits
+                return
+            }
+            if digits.count < 6 {
+                didAutoSubmitCode = false
+            } else if digits.count == 6, phoneValid, !busy, !didAutoSubmitCode {
+                didAutoSubmitCode = true
+                focusedField = nil
+                Task { await service.loginSMS(phone: phone, code: digits) }
             }
         }
         .onDisappear { cooldownTask?.cancel() }
@@ -125,44 +151,59 @@ struct LoginView: View {
 
     private var formCard: some View {
         VStack(spacing: 16) {
-            Picker("登录方式", selection: $mode) {
-                ForEach(Mode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+            Picker("登录方式", selection: modeBinding) {
+                ForEach(Mode.allCases) { item in
+                    Text(item.rawValue).tag(item)
                 }
             }
             .pickerStyle(.segmented)
 
             FieldBox(icon: "iphone") {
-                TextField("11 位手机号", text: $phone)
+                TextField("11 位奇瑞汽车 App 手机号", text: $phone)
                     .keyboardType(.numberPad)
-                    .textContentType(.telephoneNumber)
+                    .textContentType(mode == .password ? .username : .telephoneNumber)
+                    .focused($focusedField, equals: .phone)
             }
 
             switch mode {
             case .password:
                 FieldBox(icon: "lock") {
-                    SecureField("登录密码", text: $password)
+                    SecureField("登录密码（免滑块验证）", text: $password)
                         .textContentType(.password)
+                        .focused($focusedField, equals: .password)
+                        .submitLabel(.go)
+                        .onSubmit {
+                            guard phoneValid, !password.isEmpty, !busy else { return }
+                            focusedField = nil
+                            Task { await service.login(phone: phone, password: password) }
+                        }
                 }
                 Button {
+                    focusedField = nil
                     Task { await service.login(phone: phone, password: password) }
                 } label: {
                     HStack(spacing: 8) {
                         if busy { ProgressView().tint(.white) }
-                        Text("登录车库")
+                        Text("密码登录（免滑块）")
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(!phoneValid || password.isEmpty || busy)
 
+                Text("推荐：设置过「奇瑞汽车」App 密码的车主可直接登录，无需拖动滑块；未设密码可切到「短信验证码」。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
             case .sms:
                 Button {
+                    focusedField = nil
                     requestSMS()
                 } label: {
                     HStack(spacing: 8) {
                         if sendingSMS { ProgressView().scaleEffect(0.85) }
                         Label(
-                            smsCooldown > 0 ? "重新获取验证码（\(smsCooldown)s）" : "滑块验证并获取短信验证码",
+                            smsCooldown > 0 ? "重新获取验证码（\(smsCooldown)s）" : "获取短信验证码",
                             systemImage: "message.badge"
                         )
                     }
@@ -172,12 +213,14 @@ struct LoginView: View {
 
                 HStack(spacing: 10) {
                     FieldBox(icon: "number") {
-                        TextField("4–6 位短信验证码", text: $code)
+                        TextField("输入短信验证码（6 位自动登录）", text: $code)
                             .keyboardType(.numberPad)
                             .textInputAutocapitalization(.never)
                             .textContentType(.oneTimeCode)
+                            .focused($focusedField, equals: .code)
                     }
                     Button {
+                        focusedField = nil
                         Task { await service.loginSMS(phone: phone, code: code.trimmingCharacters(in: .whitespacesAndNewlines)) }
                     } label: {
                         HStack(spacing: 6) {
@@ -189,15 +232,69 @@ struct LoginView: View {
                     .buttonStyle(PrimaryButtonStyle(fullWidth: false))
                     .disabled(!phoneValid || !codeValid || busy)
                 }
+
+                Text("首次用短信需完成一次奇瑞官方安全滑块；通过后点键盘上方短信验证码即可自动填入并登录。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             if let busyLabel = service.busyAction {
-                Text(busyLabel + "…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ProgressView().scaleEffect(0.75)
+                    Text(busyLabel + "…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let notice = service.notice {
+                inlineNoticeBanner(notice)
             }
         }
         .card(padding: 18)
+    }
+
+    private func inlineNoticeBanner(_ notice: Notice) -> some View {
+        let tone: Theme.Tone = {
+            switch notice.level {
+            case .info: return .ok
+            case .warn: return .warn
+            case .error: return .bad
+            }
+        }()
+        let icon: String = {
+            switch notice.level {
+            case .info: return "checkmark.circle.fill"
+            case .warn: return "exclamationmark.triangle.fill"
+            case .error: return "xmark.octagon.fill"
+            }
+        }()
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.tint(tone))
+                .padding(.top, 1)
+            Text(notice.text)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Theme.tint(tone))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.tint(tone).opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private static func sliderErrorText(_ error: Error) -> String {
+        if let sliderErr = error as? SliderVerificationError {
+            switch sliderErr {
+            case .invalidInput: return "手机号格式有误，请检查后重试"
+            case .invalidState: return "验证已取消"
+            case .untrustedSource: return "验证来源异常，请重试"
+            case .failed: return "安全验证加载或校验未通过，请检查网络后重试"
+            }
+        }
+        return "安全验证失败，请检查网络后重试"
     }
 
     private var demoCard: some View {

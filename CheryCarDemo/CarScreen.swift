@@ -182,15 +182,58 @@ struct MainTabView: View {
     }
 
     private var emptyGaragePlaceholder: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 16) {
             Image(systemName: "car.side")
                 .font(.system(size: 42, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("当前账号下没有可用车辆").font(.headline)
-            Button("重新拉取") { Task { await service.loadCars() } }
+
+            Text("当前账号下没有可用车辆")
+                .font(.headline)
+
+            VStack(alignment: .leading, spacing: 6) {
+                if let err = service.lastLoadCarsError {
+                    Text("拉取失败：\(err)")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.tint(.bad))
+                } else if let rawCount = service.lastRawVehicleCount, rawCount > 0 {
+                    Text("云端返回了 \(rawCount) 条车辆记录，但均未携带有效的 17 位车架号，暂无法显示。")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.tint(.warn))
+                } else {
+                    Text("常见原因：\n1. 该车绑定在「智云互联 / 星途 / 捷途 / 奇瑞新能源」等独立 App，而非「奇瑞汽车」App（当前仅支持奇瑞汽车 App 账号）；\n2. 车辆尚未在官方 App 完成扫码绑车与实名认证，或该配置未配备 T-Box 车联网模块。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: 340, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.cardStroke))
+
+            HStack(spacing: 12) {
+                Button {
+                    Task { await service.loadCars() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if service.busyAction != nil { ProgressView().scaleEffect(0.8) }
+                        Text("重新拉取")
+                    }
+                }
                 .buttonStyle(GhostButtonStyle())
-                .frame(width: 140)
+                .disabled(service.busyAction != nil)
+
+                Button {
+                    service.logout()
+                } label: {
+                    Text("切换账号")
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(service.busyAction != nil)
+            }
+            .frame(maxWidth: 300)
         }
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background.ignoresSafeArea())
     }

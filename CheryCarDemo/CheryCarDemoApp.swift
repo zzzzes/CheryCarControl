@@ -106,10 +106,9 @@ struct RootView: View {
             }
         }
         .preferredColorScheme(preferredScheme)
-        // 未登录阶段的提示条（登录页/恢复中）；登录后由 MainTabView 在悬浮底栏上方统一承载。
-        // 这样导航栈页面（车辆/我的）不会被顶部提示条盖住自定义大标题。
+        // 恢复中阶段的底部提示条；登录页已内嵌在表单卡片里避免被键盘遮挡，登录后由 MainTabView 统一承载。
         .overlay(alignment: .bottom) {
-            if !showSplash, service.phase != .loggedIn, let notice = service.notice {
+            if !showSplash, service.phase == .starting, let notice = service.notice {
                 NoticeBar(notice: notice)
                     .allowsHitTesting(false)
                     .padding(.horizontal, 16)

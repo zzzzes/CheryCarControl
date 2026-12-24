@@ -134,11 +134,15 @@ private final class ServerMessageTransport: HTTPTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var lastCode = ""
     private var lastMessage = ""
+    private var lastHTTPStatus = 0
+    private var lastHTTPMessage = ""
 
     func clear() {
         lock.lock()
         lastCode = ""
         lastMessage = ""
+        lastHTTPStatus = 0
+        lastHTTPMessage = ""
         lock.unlock()
     }
 
@@ -147,6 +151,13 @@ private final class ServerMessageTransport: HTTPTransport, @unchecked Sendable {
         defer { lock.unlock() }
         guard !lastMessage.isEmpty, lastCode == code else { return nil }
         return lastMessage
+    }
+
+    func httpMessage(for status: Int) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !lastHTTPMessage.isEmpty, lastHTTPStatus == status else { return nil }
+        return lastHTTPMessage
     }
 
     func request(
@@ -165,6 +176,7 @@ private final class ServerMessageTransport: HTTPTransport, @unchecked Sendable {
                 parsed["message"].text,
                 parsed["msg"].text,
                 parsed["resultMsg"].text,
+                parsed["error_description"].text,
             ]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty } ?? ""
@@ -172,6 +184,12 @@ private final class ServerMessageTransport: HTTPTransport, @unchecked Sendable {
                 lock.lock()
                 lastCode = code
                 lastMessage = msg
+                lock.unlock()
+            }
+            if !(200..<300).contains(response.status), !msg.isEmpty {
+                lock.lock()
+                lastHTTPStatus = response.status
+                lastHTTPMessage = msg
                 lock.unlock()
             }
         }
@@ -202,6 +220,8 @@ final class CarService: ObservableObject {
     @Published var deepLink: Car?
     @Published private(set) var lastRefreshFailed: [String: Bool] = [:]
     @Published private(set) var hasControlCredential = false
+    @Published private(set) var lastRawVehicleCount: Int?
+    @Published private(set) var lastLoadCarsError: String?
 
     private var demoStates: [String: [String: JSON]] = [:]
     private var demoSeq = 0
@@ -354,6 +374,8 @@ final class CarService: ObservableObject {
         lastAutoRefresh = nil
         lastRefreshFailed = [:]
         hasControlCredential = false
+        lastRawVehicleCount = nil
+        lastLoadCarsError = nil
         cars = []
         states = [:]
         stateTimes = [:]
@@ -440,7 +462,12 @@ final class CarService: ObservableObject {
         try await persistSession()
         guard current == sessionID else { throw CancellationError() }
         phase = .loggedIn
-        try await fetchCars()
+        do {
+            try await fetchCars()
+        } catch {
+            lastLoadCarsError = errorText(error)
+            throw error
+        }
     }
 
     func login(phone: String, password: String) async {
@@ -452,9 +479,10 @@ final class CarService: ObservableObject {
         }
     }
 
-    func sendSMS(phone: String, slider: SliderSession) async {
-        if demo { return }
-        await perform("发送验证码") {
+    @discardableResult
+    func sendSMS(phone: String, slider: SliderSession) async -> Bool {
+        if demo { return false }
+        return await perform("发送验证码") {
             _ = try await self.client.sendSMSCode(phone: phone, slider: slider)
             self.notice = .info("验证码已发送，请查看短信")
         }
@@ -473,13 +501,19 @@ final class CarService: ObservableObject {
 
     func loadCars() async {
         guard phase == .loggedIn, !demo else { return }
-        await perform("读取车辆") { try await self.fetchCars() }
+        lastLoadCarsError = nil
+        let ok = await perform("读取车辆") { try await self.fetchCars() }
+        if !ok {
+            lastLoadCarsError = notice?.text ?? "读取车辆列表失败，请重试"
+        }
     }
 
     private func fetchCars() async throws {
         let current = sessionID
         let raw = try await client.vehicles()
         guard current == sessionID, !demo, phase == .loggedIn else { throw CancellationError() }
+        lastRawVehicleCount = raw.count
+        lastLoadCarsError = nil
         cars = raw.compactMap(Car.init)
         let vins = Set(cars.map(\.vin))
         states = states.filter { vins.contains($0.key) }
@@ -1023,13 +1057,20 @@ final class CarService: ObservableObject {
     }
 
     func message(for error: CheryError) -> String {
-        if case .business(let code) = error {
+        switch error {
+        case .business(let code):
             if let serverMsg = transport.serverMessage(for: code) {
                 return "\(serverMsg)（\(code)）"
             }
             if code == "601" || code == "999" {
                 return "登录凭证已失效（\(code)），请退出后重新登录"
             }
+        case .http(let code):
+            if let serverMsg = transport.httpMessage(for: code) {
+                return "\(serverMsg)（HTTP \(code)）"
+            }
+        default:
+            break
         }
         return Self.message(for: error)
     }
