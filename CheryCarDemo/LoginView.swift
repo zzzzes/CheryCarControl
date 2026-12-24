@@ -1,5 +1,12 @@
 import SwiftUI
+import UIKit
+import WebKit
 import CheryVehicleSDK
+
+private struct SliderSheetItem: Identifiable {
+    let id = UUID()
+    let session: SliderSession
+}
 
 struct LoginView: View {
     @EnvironmentObject private var service: CarService
@@ -18,8 +25,7 @@ struct LoginView: View {
     @State private var phone = ""
     @State private var password = ""
     @State private var code = ""
-    @State private var slider: SliderSession?
-    @State private var showSlider = false
+    @State private var sliderSheet: SliderSheetItem?
     @State private var smsCooldown = 0
     @State private var cooldownTask: Task<Void, Never>?
     @State private var didAutoSubmitCode = false
@@ -83,30 +89,34 @@ struct LoginView: View {
                 .padding(.bottom, 28)
             }
         }
-        .sheet(isPresented: $showSlider) {
-            if let slider {
-                SliderCaptchaView(session: slider) { result in
-                    showSlider = false
-                    switch result {
-                    case .success(let completed):
-                        Task {
-                            let sent = await service.sendSMS(phone: phone, slider: completed)
-                            if sent {
-                                startSMSCooldown()
-                                didAutoSubmitCode = false
-                                focusedField = .code
-                            }
+        .sheet(item: $sliderSheet) { item in
+            FastSliderCaptchaSheet(session: item.session) { result in
+                sliderSheet = nil
+                switch result {
+                case .success(let completed):
+                    Task {
+                        let sent = await service.sendSMS(phone: phone, slider: completed)
+                        if sent {
+                            startSMSCooldown()
+                            didAutoSubmitCode = false
+                            focusedField = .code
                         }
-                    case .failure(let err):
-                        if case SliderVerificationError.invalidState = err {
-                            // 用户主动取消滑块验证时保持安静，不弹生硬报错
-                            return
-                        }
-                        service.notice = .warn(Self.sliderErrorText(err))
                     }
+                case .failure(let err):
+                    if case SliderVerificationError.invalidState = err {
+                        // 用户主动取消滑块验证时保持安静，不弹生硬报错
+                        return
+                    }
+                    service.notice = .warn(Self.sliderErrorText(err))
                 }
-                .ignoresSafeArea()
             }
+            .presentationDetents([.large])
+        }
+        .onAppear {
+            if mode == .sms { SliderNetworkWarmup.warmUp() }
+        }
+        .onChange(of: storedMode) { _ in
+            if mode == .sms { SliderNetworkWarmup.warmUp() }
         }
         .onChange(of: code) { newValue in
             let digits = newValue.filter(\.isNumber)
@@ -336,8 +346,7 @@ struct LoginView: View {
 
     private func requestSMS() {
         do {
-            slider = try SliderSession(phone: phone)
-            showSlider = true
+            sliderSheet = SliderSheetItem(session: try SliderSession(phone: phone))
         } catch {
             service.notice = .error("无法创建滑块会话：\(error.localizedDescription)")
         }
@@ -371,5 +380,240 @@ struct FieldBox<Content: View>: View {
         .padding(.vertical, 13)
         .background(Theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Theme.cardStroke))
+    }
+}
+
+// MARK: - 滑块验证预热与缓存优化（保持真实人工验证，消除首次白屏并显著加快脚本加载）
+
+private enum SliderNetworkWarmup {
+    private static let scriptURL = URL(string: "https://turing.captcha.qcloud.com/TJCaptcha.js")!
+    private static var warmed = false
+
+    /// 预热 DNS/TLS 连接并让系统 URLCache 提前拉取静态验证码引导脚本，不提交任何验证或绕过流程。
+    static func warmUp() {
+        guard !warmed else { return }
+        warmed = true
+        var request = URLRequest(url: scriptURL)
+        request.cachePolicy = .returnCacheDataElseLoad
+        request.timeoutInterval = 8
+        URLSession.shared.dataTask(with: request) { _, _, _ in }.resume()
+    }
+}
+
+private struct FastSliderCaptchaSheet: View {
+    let session: SliderSession
+    let completion: (Result<SliderSession, Error>) -> Void
+
+    @State private var reloadToken = UUID()
+
+    var body: some View {
+        NavigationStack {
+            FastSliderWebView(session: session, reloadToken: reloadToken, completion: completion)
+                .ignoresSafeArea(edges: .bottom)
+                .navigationTitle("安全验证")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") {
+                            session.cancel()
+                            completion(.failure(SliderVerificationError.invalidState))
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button {
+                            Haptics.tap()
+                            reloadToken = UUID()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .accessibilityLabel("重新加载验证")
+                    }
+                }
+        }
+    }
+}
+
+private final class FastSliderLocalScheme: NSObject, WKURLSchemeHandler {
+    static let sourceURL = URL(string: "chery-captcha://local/slider.html")!
+    private let htmlData: Data
+
+    init(html: String) {
+        self.htmlData = Data(html.utf8)
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard urlSchemeTask.request.url == Self.sourceURL else {
+            urlSchemeTask.didFailWithError(URLError(.badURL))
+            return
+        }
+        let response = URLResponse(
+            url: Self.sourceURL,
+            mimeType: "text/html",
+            expectedContentLength: htmlData.count,
+            textEncodingName: "utf-8"
+        )
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(htmlData)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+}
+
+private struct FastSliderWebView: UIViewControllerRepresentable {
+    let session: SliderSession
+    let reloadToken: UUID
+    let completion: (Result<SliderSession, Error>) -> Void
+
+    func makeUIViewController(context: Context) -> FastSliderController {
+        FastSliderController(session: session, completion: completion)
+    }
+
+    func updateUIViewController(_ controller: FastSliderController, context: Context) {
+        controller.reloadIfNeeded(token: reloadToken)
+    }
+
+    static func dismantleUIViewController(_ controller: FastSliderController, coordinator: ()) {
+        controller.cleanup()
+    }
+}
+
+@MainActor
+private final class FastSliderController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate {
+    private let session: SliderSession
+    private var completion: ((Result<SliderSession, Error>) -> Void)?
+    private var webView: WKWebView?
+    private var lastReloadToken: UUID?
+    private var preparedHTML: String?
+    private var timeoutTimer: Timer?
+
+    init(session: SliderSession, completion: @escaping (Result<SliderSession, Error>) -> Void) {
+        self.session = session
+        self.completion = completion
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+
+        let html: String
+        do {
+            let page = try session.prepareLightweight(sourceURL: FastSliderLocalScheme.sourceURL)
+            html = page["html"].text
+            preparedHTML = html
+        } catch {
+            finish(.failure(error))
+            return
+        }
+
+        let config = WKWebViewConfiguration()
+        // 复用默认缓存池以缓存腾讯滑块静态 JS/CSS 资源，显著加快打开速度
+        config.websiteDataStore = .default()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.setURLSchemeHandler(FastSliderLocalScheme(html: html), forURLScheme: "chery-captcha")
+
+        let bridgeScript = """
+        if(window.top===window){Object.defineProperty(window,'spBridge',{value:{postMessage:function(message){window.webkit.messageHandlers.cherySlider.postMessage(String(message));}},configurable:false});}
+        """
+        config.userContentController.addUserScript(
+            WKUserScript(source: bridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        config.userContentController.add(self, name: "cherySlider")
+
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.translatesAutoresizingMaskIntoConstraints = false
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        web.scrollView.backgroundColor = .clear
+        web.scrollView.bounces = false
+        view.addSubview(web)
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo: view.topAnchor),
+            web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        webView = web
+        web.load(URLRequest(url: FastSliderLocalScheme.sourceURL))
+
+        timeoutTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.session.cancel()
+                self.finish(.failure(SliderVerificationError.invalidState))
+            }
+        }
+    }
+
+    func reloadIfNeeded(token: UUID) {
+        if lastReloadToken == nil {
+            lastReloadToken = token
+            return
+        }
+        guard lastReloadToken != token else { return }
+        lastReloadToken = token
+        webView?.load(URLRequest(url: FastSliderLocalScheme.sourceURL))
+    }
+
+    func cleanup() {
+        if completion != nil {
+            completion = nil
+            session.cancel()
+        }
+        timeoutTimer?.invalidate()
+        timeoutTimer = nil
+        webView?.stopLoading()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "cherySlider")
+        webView?.navigationDelegate = nil
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard completion != nil,
+              message.name == "cherySlider",
+              message.frameInfo.isMainFrame,
+              let url = message.frameInfo.request.url,
+              url == FastSliderLocalScheme.sourceURL,
+              let text = message.body as? String
+        else { return }
+        do {
+            let result = try session.acceptMessage(text, sourceURL: url)
+            if result == "verified" {
+                finish(.success(session))
+            } else if result == "cancelled" {
+                finish(.failure(SliderVerificationError.invalidState))
+            }
+        } catch {
+            session.cancel()
+            finish(.failure(error))
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if navigationAction.targetFrame?.isMainFrame == false {
+            decisionHandler(navigationAction.request.url?.scheme == "https" ? .allow : .cancel)
+            return
+        }
+        decisionHandler(navigationAction.request.url == FastSliderLocalScheme.sourceURL ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        session.cancel()
+        finish(.failure(error))
+    }
+
+    private func finish(_ result: Result<SliderSession, Error>) {
+        guard let callback = completion else { return }
+        completion = nil
+        cleanup()
+        callback(result)
     }
 }

@@ -546,6 +546,11 @@ struct BLEKeyDiagnosticView: View {
             }
 
             metaRow("当前车辆", value: "\(service.displayName(for: car))（\(car.platformName)）")
+            Divider()
+            metaRow("平台原始值 (platform)", value: car.platform.isEmpty ? "空（未分配）" : car.platform)
+            Divider()
+            let supportControlText = car.raw["supportControl"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            metaRow("云端远控标记 (supportControl)", value: supportControlText.isEmpty ? "未返回" : supportControlText)
             let rawModel = car.raw["vehicleName"].text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !rawModel.isEmpty, rawModel != service.displayName(for: car) {
                 Divider()

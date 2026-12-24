@@ -1528,6 +1528,35 @@ struct ProfileTabView: View {
                 Text("我的").font(.title.bold()).frame(maxWidth: .infinity, alignment: .leading)
                 ownerProfileCard
 
+                #if INTERNAL_TOOLS
+                Button {
+                    Haptics.tap()
+                    showBLEKeyDiagnostic = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("蓝牙钥匙探测（临时测试）")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Text("只读扫描车旁 FFF0 / CHR* 广播与车辆平台信息")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .card(padding: 14, radius: 18)
+                }
+                .buttonStyle(.plain)
+                #endif
+
                 VStack(spacing: 12) {
                     Toggle(isOn: $hideLocation) { Label("默认收起车辆位置", systemImage: "eye.slash.fill") }
                     Divider()
@@ -1610,22 +1639,6 @@ struct ProfileTabView: View {
                         menuRow(icon: "arrow.clockwise", title: "刷新车况数据", detail: "立即同步")
                     }
                     .buttonStyle(.plain)
-
-                    #if INTERNAL_TOOLS
-                    Divider().padding(.leading, 46)
-
-                    Button {
-                        Haptics.tap()
-                        showBLEKeyDiagnostic = true
-                    } label: {
-                        menuRow(
-                            icon: "dot.radiowaves.left.and.right",
-                            title: "蓝牙钥匙探测（临时测试）",
-                            detail: "只读扫描"
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    #endif
                 }
                 .card(padding: 6, radius: 18)
 
