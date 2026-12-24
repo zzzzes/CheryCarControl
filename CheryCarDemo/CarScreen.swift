@@ -604,7 +604,11 @@ struct HorizonCockpitView: View {
             || car.raw["powerType"].text == "2"
 
         return HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(hasElectric ? "综合续航" : "剩余续航")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text(snapshot?.rangeText ?? "—")
                         .font(Theme.numeric(30, .bold))
@@ -614,12 +618,8 @@ struct HorizonCockpitView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
-                Text("\(hasElectric ? "综合续航" : "剩余续航") · \(formattedOdometer) km")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
-            .frame(minWidth: 126, alignment: .leading)
+            .frame(minWidth: 116, alignment: .leading)
 
             VStack(spacing: 8) {
                 if hasElectric {
@@ -706,14 +706,6 @@ struct HorizonCockpitView: View {
                 .font(Theme.numeric(12, .bold))
                 .frame(width: 36, alignment: .trailing)
         }
-    }
-
-    private var formattedOdometer: String {
-        guard let km = snapshot?.odometerKm else { return "—" }
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.maximumFractionDigits = 0
-        return f.string(from: NSNumber(value: km)) ?? CarSnapshot.trim(km)
     }
 
     // MARK: - 3. 舒展高频非对称 Bento 主控区（常用功能大而从容）
@@ -1210,6 +1202,13 @@ struct VehicleTabView: View {
     @State private var showRecords = false
 
     private var snapshot: CarSnapshot? { service.snapshot(for: car) }
+    private var odometerDisplayText: String {
+        guard let km = snapshot?.odometerKm else { return "—" }
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 0
+        return "\(f.string(from: NSNumber(value: km)) ?? CarSnapshot.trim(km)) km"
+    }
     private var supportsRemoteCharge: Bool {
         ["0", "2"].contains(car.platform) && (snapshot?.batteryPercent != nil
             || snapshot?.electricRangeKm != nil || car.raw["powerType"].text == "2")
@@ -1251,6 +1250,22 @@ struct VehicleTabView: View {
                             .disabled(service.busyAction != nil)
                         Divider().padding(.leading, 40)
                     }
+                    HStack(spacing: 12) {
+                        Image(systemName: "speedometer")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 24)
+                        Text("总里程")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(odometerDisplayText)
+                            .font(Theme.numeric(14, .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 10)
+                    Divider().padding(.leading, 40)
                     VehicleReminders(car: car, odometer: snapshot?.odometerKm)
                         .id(car.snapshotID)
                     Divider().padding(.leading, 40)
